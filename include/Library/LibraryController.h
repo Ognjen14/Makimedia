@@ -107,6 +107,7 @@ class LibraryController : public QObject
     Q_PROPERTY(QVariantList hiddenCollections READ hiddenCollections NOTIFY hiddenCollectionsChanged FINAL)
     Q_PROPERTY(QVariantList hiddenCollectionFilms READ hiddenCollectionFilms NOTIFY hiddenCollectionsChanged FINAL)
     Q_PROPERTY(int collectionFilter READ collectionFilter WRITE setCollectionFilter NOTIFY gridOptionsChanged FINAL)
+    Q_PROPERTY(int collectionSort READ collectionSort WRITE setCollectionSort NOTIFY gridOptionsChanged FINAL)
     Q_PROPERTY(int collectionGridSize READ collectionGridSize WRITE setCollectionGridSize NOTIFY gridOptionsChanged FINAL)
     Q_PROPERTY(QStringList movieGenres READ movieGenres NOTIFY gridGenresChanged FINAL)
     Q_PROPERTY(QStringList showGenres READ showGenres NOTIFY gridGenresChanged FINAL)
@@ -232,6 +233,8 @@ public:
     Q_INVOKABLE QVariantMap collectionOfMedia(qint64 mediaId) const;
     Q_INVOKABLE void hideCollection(qint64 collectionId, const QString &name);
     Q_INVOKABLE void restoreCollection(qint64 collectionId);
+    Q_INVOKABLE bool isCollectionPinned(qint64 collectionId) const;
+    Q_INVOKABLE void setCollectionPinned(qint64 collectionId, bool pinned);
     Q_INVOKABLE void hideCollectionFilm(qint64 collectionId,
                                         qint64 tmdbId,
                                         const QString &title);
@@ -243,6 +246,8 @@ public:
     QVariantList hiddenCollectionFilms() const;
     int collectionFilter() const;
     void setCollectionFilter(int filter);
+    int collectionSort() const;
+    void setCollectionSort(int sort);
     int collectionGridSize() const;
     void setCollectionGridSize(int size);
     void refreshCollections();
@@ -399,6 +404,7 @@ signals:
 
 private:
     void connectPlatform();
+    void applyCollectionGrid();
     void beginScan(qint64 folderId);
     void endQuietScan(bool notify);
     bool addManagedRoot(const QString &handle, const QString &displayName);
@@ -513,6 +519,8 @@ private:
     QString m_pickerQuery;
     int m_pickerKind = 0;
     int m_collectionFilter = 0;
+    int m_collectionSort = 0;
+    QList<qint64> m_pinnedCollections;
     int m_collectionGridSize = 1;
     QList<UniverseCatalog::Universe> m_universes;
     QList<CollectionShelf::Summary> m_collections;

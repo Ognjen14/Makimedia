@@ -553,6 +553,7 @@ qt_add_resources(appmakimedia "ASSETS"
     assets/icons/home.svg
     assets/icons/makimedia-mark.svg
     assets/icons/lock.svg
+    assets/icons/pin.svg
     assets/icons/menu.svg
     assets/icons/mini-player.svg
     assets/icons/more-vertical.svg

@@ -41,6 +41,7 @@ QtObject {
     readonly property url rescan: "qrc:/assets/icons/rescan.svg"
     readonly property url alertCircle: "qrc:/assets/icons/alert-circle.svg"
     readonly property url close: "qrc:/assets/icons/close.svg"
+    readonly property url pin: "qrc:/assets/icons/pin.svg"
     readonly property url subtitles: "qrc:/assets/icons/subtitles.svg"
     readonly property url tray: "qrc:/assets/icons/tray.svg"
     readonly property url appearance: "qrc:/assets/icons/appearance.svg"

@@ -413,6 +413,25 @@ QHash<qint64, qint64> MediaRepository::lastAddedByTitle() const
     return added;
 }
 
+QHash<qint64, qint64> MediaRepository::lastPlayedByTitle() const
+{
+    QHash<qint64, qint64> played;
+
+    QSqlQuery query(m_database.handle());
+    if (!query.exec(QStringLiteral(
+            "SELECT fm.media_id, MAX(p.last_played) FROM file_media fm"
+            " JOIN playback_state p ON p.file_id = fm.file_id"
+            " WHERE fm.media_id IS NOT NULL AND p.last_played > 0"
+            " GROUP BY fm.media_id"))) {
+        MM_LOG_E() << "could not read when titles were played" << query.lastError().text();
+        return played;
+    }
+    while (query.next()) {
+        played.insert(query.value(0).toLongLong(), query.value(1).toLongLong());
+    }
+    return played;
+}
+
 QList<QPair<qint64, qint64>> MediaRepository::recentlyFinishedTitles(int limit) const
 {
     QList<QPair<qint64, qint64>> finished;

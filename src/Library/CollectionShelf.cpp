@@ -44,9 +44,15 @@ void fill(Summary &summary,
           const QList<const MediaRecord *> &owned,
           const QList<Entry> &entries,
           const QDate &today,
-          bool ownedPostersFirst)
+          bool ownedPostersFirst,
+          const QHash<qint64, qint64> &lastPlayed)
 {
     summary.owned = int(owned.size());
+
+    for (const MediaRecord *film : owned) {
+        summary.lastAdded = std::max(summary.lastAdded, film->lastAdded);
+        summary.lastPlayed = std::max(summary.lastPlayed, lastPlayed.value(film->id, 0));
+    }
 
     QSet<qint64> ownedTmdb;
     bool anyProgress = false;
@@ -115,7 +121,8 @@ QList<Summary> build(const QList<CollectionRecord> &collections,
                      const QList<CustomCollectionRecord> &custom,
                      const QSet<qint64> &hidden,
                      const QHash<QString, QSet<qint64>> &hiddenFilms,
-                     const QHash<QString, QSet<qint64>> &addedFilms)
+                     const QHash<QString, QSet<qint64>> &addedFilms,
+                     const QHash<qint64, qint64> &lastPlayed)
 {
     QHash<qint64, QList<const MediaRecord *>> filmsByCollection;
     for (const MediaRecord &film : films) {
@@ -183,7 +190,7 @@ QList<Summary> build(const QList<CollectionRecord> &collections,
         summary.universe = true;
         summary.name = universe.name;
         summary.posterPath = universe.posterPath;
-        fill(summary, owned, entries, today, true);
+        fill(summary, owned, entries, today, true, lastPlayed);
         result.append(summary);
     }
 
@@ -223,7 +230,7 @@ QList<Summary> build(const QList<CollectionRecord> &collections,
         summary.name = collection.name;
         summary.posterPath = collection.posterPath;
         summary.backdropPath = collection.backdropPath;
-        fill(summary, owned, entries, today, false);
+        fill(summary, owned, entries, today, false, lastPlayed);
         if (summary.total < 2) {
             continue;
         }
@@ -254,7 +261,7 @@ QList<Summary> build(const QList<CollectionRecord> &collections,
         if (made.coverMode == QLatin1String("poster") && !owned.first()->posterPath.isEmpty()) {
             summary.posterPath = owned.first()->posterPath;
         }
-        fill(summary, owned, {}, today, true);
+        fill(summary, owned, {}, today, true, lastPlayed);
         result.append(summary);
     }
 
@@ -291,6 +298,67 @@ QList<Summary> filtered(const QList<Summary> &summaries, int filter)
             result.append(summary);
         }
     }
+    return result;
+}
+
+QList<Summary> arranged(const QList<Summary> &summaries, int sort,
+                        const QList<qint64> &pinned)
+{
+    QList<Summary> result = summaries;
+
+    switch (sort) {
+    case ByRecentlyWatched:
+        std::stable_sort(result.begin(), result.end(), [](const Summary &a, const Summary &b) {
+            return a.lastPlayed > b.lastPlayed;
+        });
+        break;
+    case ByRecentlyAdded:
+        std::stable_sort(result.begin(), result.end(), [](const Summary &a, const Summary &b) {
+            return a.lastAdded > b.lastAdded;
+        });
+        break;
+    case ByReleaseYear:
+        std::stable_sort(result.begin(), result.end(), [](const Summary &a, const Summary &b) {
+            return a.lastYear > b.lastYear;
+        });
+        break;
+    case ByMostComplete:
+        std::stable_sort(result.begin(), result.end(), [](const Summary &a, const Summary &b) {
+            const double left = a.progress();
+            const double right = b.progress();
+            if (left != right) {
+                return left > right;
+            }
+            return a.watched > b.watched;
+        });
+        break;
+    default:
+        break;
+    }
+
+    if (pinned.isEmpty()) {
+        return result;
+    }
+
+    QHash<qint64, int> pinOrder;
+    for (int i = 0; i < pinned.size(); ++i) {
+        pinOrder.insert(pinned.at(i), i);
+    }
+
+    for (Summary &summary : result) {
+        summary.pinned = pinOrder.contains(summary.id);
+    }
+
+    std::stable_sort(result.begin(), result.end(),
+                     [&pinOrder](const Summary &a, const Summary &b) {
+                         if (a.pinned != b.pinned) {
+                             return a.pinned;
+                         }
+                         if (a.pinned) {
+                             return pinOrder.value(a.id) < pinOrder.value(b.id);
+                         }
+                         return false;
+                     });
     return result;
 }
 

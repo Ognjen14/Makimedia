@@ -148,6 +148,15 @@ LibraryController::LibraryController(Database &database,
     m_movieGridSize = m_settings.value(QStringLiteral("movies/gridSize"), 1).toInt();
     m_showGridSize = m_settings.value(QStringLiteral("shows/gridSize"), 1).toInt();
     m_collectionFilter = m_settings.value(QStringLiteral("collections/filter"), 0).toInt();
+    m_collectionSort = m_settings.value(QStringLiteral("collections/sort"), 0).toInt();
+    for (const QString &pinned :
+         m_settings.value(QStringLiteral("collections/pinned")).toStringList()) {
+        bool ok = false;
+        const qint64 id = pinned.toLongLong(&ok);
+        if (ok && id != 0 && !m_pinnedCollections.contains(id)) {
+            m_pinnedCollections.append(id);
+        }
+    }
     m_collectionGridSize = m_settings.value(QStringLiteral("collections/gridSize"), 1).toInt();
     m_universes = UniverseCatalog::load(QStringLiteral(":/assets/universes.json"));
     m_collectionPageModel->setOrder(
@@ -3124,8 +3133,60 @@ void LibraryController::setCollectionFilter(int filter)
     m_settings.setValue(QStringLiteral("collections/filter"), filter);
     MM_LOG_I() << "grid option collections/filter ->" << filter;
     emit gridOptionsChanged();
-    m_collectionGridModel->setItems(
-        CollectionShelf::filtered(m_collectionModel->items(), m_collectionFilter));
+    applyCollectionGrid();
+}
+
+int LibraryController::collectionSort() const
+{
+    return m_collectionSort;
+}
+
+void LibraryController::setCollectionSort(int sort)
+{
+    if (m_collectionSort == sort) {
+        return;
+    }
+    m_collectionSort = sort;
+    m_settings.setValue(QStringLiteral("collections/sort"), sort);
+    MM_LOG_I() << "grid option collections/sort ->" << sort;
+    emit gridOptionsChanged();
+    applyCollectionGrid();
+}
+
+bool LibraryController::isCollectionPinned(qint64 collectionId) const
+{
+    return m_pinnedCollections.contains(collectionId);
+}
+
+void LibraryController::setCollectionPinned(qint64 collectionId, bool pinned)
+{
+    if (collectionId == 0 || m_remote || pinned == m_pinnedCollections.contains(collectionId)) {
+        return;
+    }
+
+    if (pinned) {
+        m_pinnedCollections.append(collectionId);
+    } else {
+        m_pinnedCollections.removeAll(collectionId);
+    }
+
+    QStringList stored;
+    stored.reserve(m_pinnedCollections.size());
+    for (const qint64 id : std::as_const(m_pinnedCollections)) {
+        stored.append(QString::number(id));
+    }
+    m_settings.setValue(QStringLiteral("collections/pinned"), stored);
+    MM_LOG_I() << "collection" << collectionId << (pinned ? "pinned" : "unpinned")
+               << "-" << m_pinnedCollections.size() << "pinned";
+    applyCollectionGrid();
+}
+
+void LibraryController::applyCollectionGrid()
+{
+    const QList<CollectionShelf::Summary> ordered = CollectionShelf::arranged(
+        m_collections, m_collectionSort,
+        m_remote ? QList<qint64>() : m_pinnedCollections);
+    m_collectionGridModel->setItems(CollectionShelf::filtered(ordered, m_collectionFilter));
 }
 
 int LibraryController::collectionGridSize() const
@@ -3167,11 +3228,12 @@ void LibraryController::refreshCollections()
         films, QDate::currentDate(), m_universes, m_mediaRepository.customCollections(),
         m_mediaRepository.hiddenCollectionIds(),
         m_mediaRepository.hiddenCollectionFilmsByScope(),
-        m_mediaRepository.addedCollectionFilmsByScope());
+        m_mediaRepository.addedCollectionFilmsByScope(),
+        m_mediaRepository.lastPlayedByTitle());
 
     m_collections = all;
     m_collectionModel->setItems(all);
-    m_collectionGridModel->setItems(CollectionShelf::filtered(all, m_collectionFilter));
+    applyCollectionGrid();
 
     MM_LOG_D() << "collections arranged:" << m_collectionGridModel->rowCount() << "of"
                << all.size() << "shown, filter" << m_collectionFilter << "in"

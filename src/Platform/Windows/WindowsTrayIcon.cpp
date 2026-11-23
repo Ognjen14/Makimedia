@@ -2,6 +2,7 @@
 
 #include "MmLog.h"
 
+#include <QElapsedTimer>
 #include <QMetaObject>
 
 #include <string>
@@ -156,10 +157,36 @@ bool WindowsTrayIcon::addIcon()
     data.hIcon = HICON(m_icon);
     copyInto(data.szTip, int(sizeof(data.szTip) / sizeof(wchar_t)), m_tooltip);
 
+    QElapsedTimer timer;
+    timer.start();
     if (!Shell_NotifyIconW(NIM_ADD, &data)) {
-        MM_LOG_E() << "tray: the icon could not be added, error"
-                   << int(GetLastError());
-        return false;
+        const int error = int(GetLastError());
+        MM_LOG_W() << "tray: the icon was refused after" << timer.elapsed()
+                   << "ms, error" << error << "- checking whether it is there anyway";
+
+        timer.restart();
+        if (Shell_NotifyIconW(NIM_MODIFY, &data)) {
+            MM_LOG_I() << "tray: the icon was there after all, updated in"
+                       << timer.elapsed() << "ms";
+        } else {
+            NOTIFYICONDATAW stale{};
+            stale.cbSize = sizeof(stale);
+            stale.hWnd = HWND(m_window);
+            stale.uID = kIconId;
+            Shell_NotifyIconW(NIM_DELETE, &stale);
+
+            timer.restart();
+            if (!Shell_NotifyIconW(NIM_ADD, &data)) {
+                MM_LOG_E() << "tray: the icon could not be added on a second try after"
+                           << timer.elapsed() << "ms, error" << int(GetLastError());
+                return false;
+            }
+            MM_LOG_I() << "tray: the icon was added on a second try in"
+                       << timer.elapsed() << "ms";
+        }
+    } else if (timer.elapsed() > 500) {
+        MM_LOG_W() << "tray: the notification area took" << timer.elapsed()
+                   << "ms to take the icon";
     }
 
     data.uVersion = NOTIFYICON_VERSION_4;

@@ -107,6 +107,7 @@ Item {
         _collectionMenuId = id
         _collectionMenuName = name
         _collectionMenuCustom = custom
+        _collectionMenuPinned = Library.isCollectionPinned(id)
         _collectionMenu.open()
     }
 
@@ -115,6 +116,7 @@ Item {
     property var _collectionMenuId: 0
     property string _collectionMenuName: ""
     property bool _collectionMenuCustom: false
+    property bool _collectionMenuPinned: false
 
     function closeCollection(restore) {
         const wasOpen = collectionId !== 0
@@ -1050,6 +1052,19 @@ Item {
                 onClicked: {
                     _collectionMenu.close()
                     root.openCollection(root._collectionMenuId)
+                }
+            }
+
+            Ctrl.SheetRow {
+                width: parent.width
+                showRadio: false
+                iconSource: S.Icons.pin
+                title: root._collectionMenuPinned ? qsTr("Unpin from top")
+                                                  : qsTr("Pin to top")
+                onClicked: {
+                    _collectionMenu.close()
+                    Library.setCollectionPinned(root._collectionMenuId,
+                                                !root._collectionMenuPinned)
                 }
             }
 
