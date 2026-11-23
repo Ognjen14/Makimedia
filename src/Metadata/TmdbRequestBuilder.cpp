@@ -269,7 +269,7 @@ QNetworkRequest TmdbRequestBuilder::build(
     QUrlQuery query;
     query.addQueryItem(QStringLiteral("append_to_response"),
                        movie ? QStringLiteral("release_dates,credits")
-                             : QStringLiteral("content_ratings,credits"));
+                             : QStringLiteral("content_ratings,credits,aggregate_credits"));
 
     return jsonGetRequest(endpointUrl(access.baseUrl, path),
                           access.apiKey,

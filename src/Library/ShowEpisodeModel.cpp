@@ -13,6 +13,9 @@ namespace {
 
 double progressOf(const EpisodeRecord &episode)
 {
+    if (episode.watched) {
+        return 0.0;
+    }
     const double duration = episode.durationSeconds;
     return duration > 0 ? qBound(0.0, episode.positionSeconds / duration, 1.0) : 0.0;
 }

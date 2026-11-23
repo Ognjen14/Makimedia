@@ -1143,6 +1143,16 @@ bool MediaRepository::markSeasonCreditsFetched(qint64 mediaId, int season)
     return true;
 }
 
+namespace {
+
+constexpr qint64 kShowCastCreditedSince = 1795418800;
+
+const QString kNeedsCredits = QStringLiteral(
+    "m.tmdb_id > 0 AND (c.media_id IS NULL"
+    " OR (m.kind = 'tv' AND c.fetched_at < :since))");
+
+}
+
 QList<qint64> MediaRepository::titlesWithoutCredits(int limit) const
 {
     QList<qint64> titles;
@@ -1150,8 +1160,9 @@ QList<qint64> MediaRepository::titlesWithoutCredits(int limit) const
     query.prepare(QStringLiteral(
         "SELECT m.id FROM media m "
         "LEFT JOIN fetched_credits c ON c.media_id = m.id "
-        "WHERE c.media_id IS NULL AND m.tmdb_id > 0 "
-        "ORDER BY m.id LIMIT :limit"));
+        "WHERE ") + kNeedsCredits + QStringLiteral(
+        " ORDER BY m.id LIMIT :limit"));
+    query.bindValue(QStringLiteral(":since"), kShowCastCreditedSince);
     query.bindValue(QStringLiteral(":limit"), limit);
 
     if (!query.exec()) {
@@ -1190,11 +1201,12 @@ QList<QPair<qint64, int>> MediaRepository::seasonsWithoutCredits(int limit) cons
 int MediaRepository::titlesWithoutCreditsCount() const
 {
     QSqlQuery query(m_database.handle());
-    if (!query.exec(QStringLiteral(
-            "SELECT COUNT(*) FROM media m "
-            "LEFT JOIN fetched_credits c ON c.media_id = m.id "
-            "WHERE c.media_id IS NULL AND m.tmdb_id > 0"))
-        || !query.next()) {
+    query.prepare(QStringLiteral(
+        "SELECT COUNT(*) FROM media m "
+        "LEFT JOIN fetched_credits c ON c.media_id = m.id "
+        "WHERE ") + kNeedsCredits);
+    query.bindValue(QStringLiteral(":since"), kShowCastCreditedSince);
+    if (!query.exec() || !query.next()) {
         return 0;
     }
     return query.value(0).toInt();
