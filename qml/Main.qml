@@ -23,7 +23,10 @@ ApplicationWindow {
     visible: !_startsHidden
     title: qsTr("Makimedia")
 
-    color: (System.isTelevision && _stack.depth > 1)
+    readonly property bool _tvPreviewOpen: _tvPreview.item ? _tvPreview.item.open : false
+    readonly property bool _tvPreviewVideo: _tvPreview.item ? _tvPreview.item.videoShown : false
+
+    color: (System.isTelevision && (_stack.depth > 1 || _tvPreviewVideo))
         ? "transparent"
         : S.AppTheme.background
 
@@ -251,6 +254,11 @@ ApplicationWindow {
 
     function _routeBack() {
         const now = Date.now()
+
+        if (S.HoverPreview.showing) {
+            S.HoverPreview.close()
+            return
+        }
 
         if (_setupWindow.shown) {
             if (Setup.finished)
@@ -509,6 +517,7 @@ ApplicationWindow {
 
         anchors.fill: parent
         initialItem: _shellPage
+        opacity: window._tvPreviewOpen ? 0 : 1
 
         pushEnter: null
         pushExit: null
@@ -516,6 +525,30 @@ ApplicationWindow {
         replaceExit: null
         popEnter: null
         popExit: null
+    }
+
+    Loader {
+        anchors.fill: parent
+        z: 40
+        active: !System.isTelevision
+        sourceComponent: C.PreviewCard {}
+    }
+
+    Loader {
+        id: _tvPreview
+
+        anchors.fill: parent
+        z: 40
+        active: System.isTelevision
+        sourceComponent: C.TvPreview {}
+    }
+
+    Binding {
+        target: S.HoverPreview
+        property: "blocked"
+        value: _stack.depth > 1 || window._playerPushPending || Streaming.serving
+               || S.PopupRegistry.hasOpen || _setupWindow.shown
+               || Qt.application.state !== Qt.ApplicationActive
     }
 
     Rectangle {
@@ -540,6 +573,40 @@ ApplicationWindow {
         anchors.fill: parent
         z: 100
         shown: Setup.shown && _stack.depth <= 1
+    }
+
+    C.Snackbar {
+        id: _previewTip
+
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: S.AppTheme.spacing24
+        width: Math.min(parent.width - 2 * S.AppTheme.spacing16, 420)
+        z: 90
+        dismissAfterMs: 6000
+    }
+
+    Timer {
+        id: _previewTipTimer
+
+        property bool done: false
+
+        interval: 4000
+        running: !done && S.HoverPreview.supported
+                 && AppSettings.previewTipCount < S.HoverPreview.tipLimit
+                 && Library.movies.count + Library.shows.count > 0
+        onTriggered: {
+            done = true
+            if (_stack.depth > 1 || S.HoverPreview.blocked || S.HoverPreview.showing
+                    || AppSettings.previewTipCount >= S.HoverPreview.tipLimit)
+                return
+            AppSettings.previewTipCount += 1
+            _previewTip.show(S.HoverPreview.focusTriggers
+                             ? qsTr("Tip: stay on a poster for a few seconds to watch a short preview")
+                             : S.HoverPreview.touchTriggers
+                               ? qsTr("Tip: press and hold a poster to watch a short preview")
+                               : qsTr("Tip: rest the mouse on a poster to watch a short preview"))
+        }
     }
 
     C.Snackbar {
@@ -818,6 +885,7 @@ ApplicationWindow {
 
         const started = Date.now()
         Library.noteUi("play pressed")
+        S.HoverPreview.close()
 
         const url = Library.mpvUrlFor(handle)
         if (url.length === 0)

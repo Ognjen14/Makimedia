@@ -28,6 +28,7 @@ public:
         ProgressRole,
         CompletedRole,
         CustomRole,
+        PinnedRole,
         ArtworkStampRole
     };
 

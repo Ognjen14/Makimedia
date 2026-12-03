@@ -8,6 +8,7 @@
 #include "Library/CollectionShelf.h"
 #include "Library/GenreShelf.h"
 #include "Library/SimilarTitles.h"
+#include "Library/PreviewPick.h"
 #include "Library/FolderListModel.h"
 #include "Library/MediaHandle.h"
 #include "Library/MediaListModel.h"
@@ -147,6 +148,15 @@ LibraryController::LibraryController(Database &database,
     m_movieGridSize = m_settings.value(QStringLiteral("movies/gridSize"), 1).toInt();
     m_showGridSize = m_settings.value(QStringLiteral("shows/gridSize"), 1).toInt();
     m_collectionFilter = m_settings.value(QStringLiteral("collections/filter"), 0).toInt();
+    m_collectionSort = m_settings.value(QStringLiteral("collections/sort"), 0).toInt();
+    for (const QString &pinned :
+         m_settings.value(QStringLiteral("collections/pinned")).toStringList()) {
+        bool ok = false;
+        const qint64 id = pinned.toLongLong(&ok);
+        if (ok && id != 0 && !m_pinnedCollections.contains(id)) {
+            m_pinnedCollections.append(id);
+        }
+    }
     m_collectionGridSize = m_settings.value(QStringLiteral("collections/gridSize"), 1).toInt();
     m_universes = UniverseCatalog::load(QStringLiteral(":/assets/universes.json"));
     m_collectionPageModel->setOrder(
@@ -279,6 +289,7 @@ CollectionListModel *LibraryController::searchCollections() const
 int LibraryController::searchCount() const
 {
     return m_searchMovieModel->rowCount() + m_searchShowModel->rowCount()
+        + int(m_searchPeople.size())
         + m_searchEpisodeModel->rowCount() + m_searchCollectionModel->rowCount()
         + m_searchModel->rowCount();
 }
@@ -306,6 +317,22 @@ bool LibraryController::searchFilesCapped() const
 QString LibraryController::searchQuery() const
 {
     return m_searchQuery;
+}
+
+QVariantList LibraryController::searchPeople() const
+{
+    return m_searchPeople;
+}
+
+QVariantMap LibraryController::searchPerson() const
+{
+    return m_searchPerson;
+}
+
+QVariant LibraryController::searchReason(qint64 mediaId) const
+{
+    const auto found = m_searchReasons.constFind(mediaId);
+    return found == m_searchReasons.constEnd() ? QVariant() : QVariant(found.value());
 }
 
 int LibraryController::sortMode() const
@@ -377,14 +404,56 @@ void LibraryController::search(const QString &query)
         return;
     }
 
+    runSearch(query);
+}
+
+void LibraryController::runSearch(const QString &query)
+{
+    QElapsedTimer timer;
+    timer.start();
+
     m_searchQuery = query;
+    m_searchPerson.clear();
+    m_searchReasons.clear();
+
+    ensureSearchIndex();
 
     const int limit = 60;
 
-    QList<MediaRecord> movies =
-        m_mediaRepository.searchOfKind(QStringLiteral("movie"), query, limit + 1);
-    QList<MediaRecord> shows =
-        m_mediaRepository.searchOfKind(QStringLiteral("tv"), query, limit + 1);
+    QList<MediaRecord> movies;
+    QList<MediaRecord> shows;
+    QSet<qint64> found;
+
+    const QList<SearchIndex::TitleHit> hits = m_searchIndex.titles(query);
+    for (const SearchIndex::TitleHit &hit : hits) {
+        QList<MediaRecord> *into = hit.title.kind == QLatin1String("movie")
+            ? &movies
+            : (hit.title.kind == QLatin1String("tv") ? &shows : nullptr);
+        if (!into) {
+            continue;
+        }
+        found.insert(hit.title.id);
+        m_searchReasons.insert(hit.title.id,
+                               hit.person.isEmpty()
+                                   ? QString()
+                                   : creditReason(hit.personKind, hit.person, hit.role));
+        into->append(hit.title);
+    }
+
+    const auto appendUnfound = [&found](QList<MediaRecord> &into,
+                                        const QList<MediaRecord> &more) {
+        for (const MediaRecord &title : more) {
+            if (!found.contains(title.id)) {
+                found.insert(title.id);
+                into.append(title);
+            }
+        }
+    };
+    appendUnfound(movies, m_mediaRepository.searchOfKind(QStringLiteral("movie"),
+                                                         query, 2 * limit + 1));
+    appendUnfound(shows, m_mediaRepository.searchOfKind(QStringLiteral("tv"),
+                                                        query, 2 * limit + 1));
+
     QList<LibraryFile> episodes = m_fileRepository.searchEpisodes(query, limit + 1);
     QList<LibraryFile> loose = m_fileRepository.searchUnmatched(query, limit + 1);
 
@@ -403,11 +472,20 @@ void LibraryController::search(const QString &query)
     m_searchEpisodesCapped = trim(episodes);
     m_searchFilesCapped = trim(loose);
 
-    const QString needle = TextFold::key(query.trimmed());
+    m_searchPeople.clear();
+    const QList<SearchIndex::PersonHit> people = m_searchIndex.people(query, 20);
+    for (const SearchIndex::PersonHit &person : people) {
+        m_searchPeople.append(personEntry(person));
+    }
+
+    const QString needle = SearchIndex::fold(query).remove(QLatin1Char(' '));
     QList<CollectionShelf::Summary> collections;
-    for (const CollectionShelf::Summary &collection : std::as_const(m_collections)) {
-        if (TextFold::key(collection.name).contains(needle)) {
-            collections.append(collection);
+    if (!needle.isEmpty()) {
+        for (const CollectionShelf::Summary &collection : std::as_const(m_collections)) {
+            if (SearchIndex::fold(collection.name).remove(QLatin1Char(' '))
+                    .contains(needle)) {
+                collections.append(collection);
+            }
         }
     }
 
@@ -418,18 +496,22 @@ void LibraryController::search(const QString &query)
     m_searchModel->setFiles(loose);
 
     MM_LOG_I() << "search" << query << "->" << movies.size() << "films,"
-               << shows.size() << "shows," << episodes.size() << "episodes,"
-               << collections.size() << "collections," << loose.size()
-               << "unmatched files";
+               << shows.size() << "shows," << m_searchPeople.size() << "people,"
+               << episodes.size() << "episodes," << collections.size()
+               << "collections," << loose.size() << "unmatched files in"
+               << timer.elapsed() << "ms";
     emit searchChanged();
 }
 
 void LibraryController::clearSearch()
 {
-    if (m_searchQuery.isEmpty()) {
+    if (m_searchQuery.isEmpty() && m_searchPerson.isEmpty()) {
         return;
     }
     m_searchQuery.clear();
+    m_searchPerson.clear();
+    m_searchPeople.clear();
+    m_searchReasons.clear();
     m_searchModel->setFiles(QList<LibraryFile>());
     m_searchEpisodeModel->setFiles(QList<LibraryFile>());
     m_searchMovieModel->setItems(QList<MediaRecord>());
@@ -440,6 +522,229 @@ void LibraryController::clearSearch()
     m_searchEpisodesCapped = false;
     m_searchFilesCapped = false;
     emit searchChanged();
+}
+
+void LibraryController::ensureSearchIndex()
+{
+    if (m_searchTitlesStale) {
+        QList<MediaRecord> titles;
+        titles.reserve(m_movieModel->rowCount() + m_showModel->rowCount());
+        for (const MediaListModel *list : {m_movieModel, m_showModel}) {
+            for (int row = 0; row < list->rowCount(); ++row) {
+                titles.append(list->at(row));
+            }
+        }
+        m_searchIndex.setTitles(titles);
+        m_searchTitlesStale = false;
+    }
+
+    constexpr qint64 kCreditsFreshFor = 2 * 60 * 1000;
+    if (m_searchCreditsStale || !m_searchCreditsAge.isValid()
+        || m_searchCreditsAge.elapsed() > kCreditsFreshFor) {
+        QElapsedTimer timer;
+        timer.start();
+        const QList<QPair<qint64, CreditRecord>> credits =
+            m_mediaRepository.searchableCredits();
+        m_searchIndex.setCredits(credits);
+        m_searchCreditsStale = false;
+        m_searchCreditsAge.start();
+        MM_LOG_D() << "search index read" << credits.size() << "credits over"
+                   << m_searchIndex.titleCount() << "titles in" << timer.elapsed() << "ms";
+    }
+}
+
+QString LibraryController::creditReason(int kind, const QString &person,
+                                        const QString &role) const
+{
+    if (!person.isEmpty()) {
+        switch (kind) {
+        case CreditRecord::Director:
+            return tr("directed by %1").arg(person);
+        case CreditRecord::Creator:
+            return tr("created by %1").arg(person);
+        default:
+            return tr("with %1").arg(person);
+        }
+    }
+
+    switch (kind) {
+    case CreditRecord::Director:
+        return tr("Director");
+    case CreditRecord::Creator:
+        return tr("Creator");
+    default:
+        return role.isEmpty() ? QString() : tr("as %1").arg(role);
+    }
+}
+
+QVariantMap LibraryController::personEntry(const SearchIndex::PersonHit &person) const
+{
+    QStringList roles;
+    if (person.acted) {
+        roles.append(tr("Actor"));
+    }
+    if (person.directed) {
+        roles.append(tr("Director"));
+    }
+    if (person.created) {
+        roles.append(tr("Creator"));
+    }
+
+    QVariantMap entry;
+    entry.insert(QStringLiteral("kind"), QStringLiteral("person"));
+    entry.insert(QStringLiteral("name"), person.name);
+    entry.insert(QStringLiteral("title"), person.name);
+    entry.insert(QStringLiteral("subtitle"), roles.join(QStringLiteral(" · ")));
+    entry.insert(QStringLiteral("profilePath"), person.profilePath);
+    entry.insert(QStringLiteral("posterPath"), QString());
+    entry.insert(QStringLiteral("titleCount"), int(person.mediaIds.size()));
+    entry.insert(QStringLiteral("mediaId"), 0);
+    entry.insert(QStringLiteral("handle"), QString());
+    return entry;
+}
+
+QVariantMap LibraryController::titleEntry(const MediaRecord &title,
+                                          const QString &reason) const
+{
+    QVariantMap entry;
+    entry.insert(QStringLiteral("kind"), title.kind);
+    entry.insert(QStringLiteral("name"), QString());
+    entry.insert(QStringLiteral("title"), title.title);
+    entry.insert(QStringLiteral("subtitle"),
+                 !reason.isEmpty() ? reason
+                                   : (title.year > 0 ? QString::number(title.year)
+                                                     : QString()));
+    entry.insert(QStringLiteral("profilePath"), QString());
+    entry.insert(QStringLiteral("posterPath"), title.posterPath);
+    entry.insert(QStringLiteral("mediaId"), title.id);
+    entry.insert(QStringLiteral("handle"), title.firstFileHandle);
+    entry.insert(QStringLiteral("year"), title.year);
+    return entry;
+}
+
+QVariantList LibraryController::suggest(const QString &text, int limit)
+{
+    ensureSearchIndex();
+    limit = qBound(1, limit, 20);
+
+    QVariantList result;
+
+    if (SearchIndex::fold(text).isEmpty()) {
+        QList<MediaRecord> unwatched;
+        for (const MediaListModel *list : {m_movieModel, m_showModel}) {
+            for (int row = 0; row < list->rowCount(); ++row) {
+                const MediaRecord title = list->at(row);
+                if (title.fileCount > 0 && title.watchedCount < title.fileCount) {
+                    unwatched.append(title);
+                }
+            }
+        }
+
+        std::sort(unwatched.begin(), unwatched.end(),
+                  [](const MediaRecord &a, const MediaRecord &b) {
+                      return a.lastAdded > b.lastAdded;
+                  });
+        const int newest = std::min(2, int(unwatched.size()));
+        std::sort(unwatched.begin() + newest, unwatched.end(),
+                  [](const MediaRecord &a, const MediaRecord &b) {
+                      return a.rating > b.rating;
+                  });
+
+        for (const MediaRecord &title : std::as_const(unwatched)) {
+            if (result.size() >= limit) {
+                break;
+            }
+            result.append(titleEntry(title, QString()));
+        }
+        return result;
+    }
+
+    struct Scored
+    {
+        int score = 0;
+        QVariantMap entry;
+    };
+    QList<Scored> scored;
+
+    const QList<SearchIndex::TitleHit> titles = m_searchIndex.titles(text, limit);
+    for (const SearchIndex::TitleHit &hit : titles) {
+        const QString reason = hit.person.isEmpty()
+            ? QString()
+            : creditReason(hit.personKind, hit.person, hit.role);
+        scored.append({hit.score, titleEntry(hit.title, reason)});
+    }
+
+    const QList<SearchIndex::PersonHit> people = m_searchIndex.people(text, 3);
+    for (const SearchIndex::PersonHit &person : people) {
+        scored.append({SearchIndex::personScore(person.tier), personEntry(person)});
+    }
+
+    std::stable_sort(scored.begin(), scored.end(),
+                     [](const Scored &a, const Scored &b) { return a.score > b.score; });
+
+    for (const Scored &item : std::as_const(scored)) {
+        if (result.size() >= limit) {
+            break;
+        }
+        result.append(item.entry);
+    }
+    return result;
+}
+
+void LibraryController::openPerson(const QString &name)
+{
+    ensureSearchIndex();
+
+    const SearchIndex::PersonHit person = m_searchIndex.person(name);
+    if (person.mediaIds.isEmpty()) {
+        MM_LOG_W() << "nothing in the library credits" << name;
+        return;
+    }
+
+    m_searchReasons.clear();
+    QList<MediaRecord> movies;
+    QList<MediaRecord> shows;
+    const QList<SearchIndex::TitleHit> hits = m_searchIndex.titlesOf(name);
+    for (const SearchIndex::TitleHit &hit : hits) {
+        if (hit.title.kind == QLatin1String("movie")) {
+            movies.append(hit.title);
+        } else if (hit.title.kind == QLatin1String("tv")) {
+            shows.append(hit.title);
+        } else {
+            continue;
+        }
+        m_searchReasons.insert(hit.title.id,
+                               creditReason(hit.personKind, QString(), hit.role));
+    }
+
+    m_searchPerson = personEntry(person);
+    m_searchPeople.clear();
+    m_searchMovieModel->setItems(movies);
+    m_searchShowModel->setItems(shows);
+    m_searchEpisodeModel->setFiles(QList<LibraryFile>());
+    m_searchCollectionModel->setItems(QList<CollectionShelf::Summary>());
+    m_searchModel->setFiles(QList<LibraryFile>());
+    m_searchMoviesCapped = false;
+    m_searchShowsCapped = false;
+    m_searchEpisodesCapped = false;
+    m_searchFilesCapped = false;
+
+    MM_LOG_I() << "person" << person.name << "->" << movies.size() << "films,"
+               << shows.size() << "shows";
+    emit searchChanged();
+}
+
+void LibraryController::closePerson()
+{
+    if (m_searchPerson.isEmpty()) {
+        return;
+    }
+
+    if (m_searchQuery.trimmed().isEmpty()) {
+        clearSearch();
+    } else {
+        runSearch(m_searchQuery);
+    }
 }
 
 BrowseListModel *LibraryController::browseEntries() const
@@ -1615,6 +1920,8 @@ void LibraryController::placeTitles(const QList<qint64> &mediaIds)
         m_showModel->placeItem(title, listed && title.kind == QLatin1String("tv"));
         m_suggestionModel->placeItem(title, title.suggestedFileCount > 0);
     }
+    m_searchTitlesStale = true;
+    m_searchCreditsStale = true;
 
     refreshRecentTitles();
     refreshGenreRows();
@@ -2525,6 +2832,88 @@ QVariantMap LibraryController::surpriseMe(qint64 notThisOne) const
     return result;
 }
 
+QVariantMap LibraryController::previewFor(qint64 mediaId) const
+{
+    QVariantMap result;
+    IMediaSource *source = m_platform.mediaSource();
+    if (!source || mediaId <= 0) {
+        return result;
+    }
+
+    const QList<MediaRecord> listed = m_mediaRepository.listedByIds({mediaId});
+    if (listed.isEmpty()) {
+        return result;
+    }
+    const MediaRecord title = listed.first();
+    QRandomGenerator *random = QRandomGenerator::global();
+
+    QString handle;
+    double duration = 0.0;
+    QString episodeLabel;
+    QString episodeTitle;
+
+    if (title.kind == QLatin1String("tv")) {
+        const QList<EpisodeRecord> episodes = m_mediaRepository.episodesFor(mediaId);
+        const int at = PreviewPick::episodeIndex(episodes, random->generateDouble());
+        if (at < 0) {
+            MM_LOG_I() << "preview of" << title.title << "skipped, no playable episode";
+            return result;
+        }
+        const EpisodeRecord &episode = episodes.at(at);
+        handle = episode.fileHandle;
+        duration = episode.durationSeconds;
+        if (duration <= 0.0) {
+            duration = m_fileRepository.byHandle(handle).durationSeconds;
+        }
+        if (duration <= 0.0) {
+            duration = episode.runtimeMinutes * 60.0;
+        }
+        episodeLabel = QStringLiteral("S%1 E%2").arg(episode.season).arg(episode.episode);
+        episodeTitle = episode.title;
+    } else {
+        const QList<LibraryFile> files =
+            m_fileRepository.byIds(m_mediaRepository.fileIdsFor(mediaId));
+        for (const LibraryFile &file : files) {
+            if (!file.missing) {
+                handle = file.handle;
+                duration = file.durationSeconds;
+                break;
+            }
+        }
+        if (duration <= 0.0) {
+            duration = title.runtimeMinutes * 60.0;
+        }
+    }
+
+    if (handle.isEmpty() || !source->exists(handle)) {
+        MM_LOG_I() << "preview of" << title.title << "skipped, no file to play";
+        return result;
+    }
+    const QString url = source->mpvUrl(handle);
+    if (url.isEmpty()) {
+        return result;
+    }
+
+    const double start = PreviewPick::startSeconds(duration, random->generateDouble());
+    MM_LOG_I() << "preview of" << title.title << episodeLabel << "from" << int(start)
+               << "s of" << int(duration) << "s";
+
+    result.insert(QStringLiteral("url"), url);
+    result.insert(QStringLiteral("start"), start);
+    result.insert(QStringLiteral("title"), title.title);
+    result.insert(QStringLiteral("year"), title.year);
+    result.insert(QStringLiteral("kind"), title.kind);
+    result.insert(QStringLiteral("episode"), episodeLabel);
+    result.insert(QStringLiteral("backdropPath"), title.backdropPath);
+    result.insert(QStringLiteral("posterPath"), title.posterPath);
+    result.insert(QStringLiteral("overview"), title.overview);
+    result.insert(QStringLiteral("episodeTitle"), episodeTitle);
+    result.insert(QStringLiteral("runtimeMinutes"), title.runtimeMinutes);
+    result.insert(QStringLiteral("rating"), title.rating);
+    result.insert(QStringLiteral("genres"), title.genres);
+    return result;
+}
+
 GenreRowModel *LibraryController::genreRows() const
 {
     return m_genreRowModel;
@@ -2744,8 +3133,60 @@ void LibraryController::setCollectionFilter(int filter)
     m_settings.setValue(QStringLiteral("collections/filter"), filter);
     MM_LOG_I() << "grid option collections/filter ->" << filter;
     emit gridOptionsChanged();
-    m_collectionGridModel->setItems(
-        CollectionShelf::filtered(m_collectionModel->items(), m_collectionFilter));
+    applyCollectionGrid();
+}
+
+int LibraryController::collectionSort() const
+{
+    return m_collectionSort;
+}
+
+void LibraryController::setCollectionSort(int sort)
+{
+    if (m_collectionSort == sort) {
+        return;
+    }
+    m_collectionSort = sort;
+    m_settings.setValue(QStringLiteral("collections/sort"), sort);
+    MM_LOG_I() << "grid option collections/sort ->" << sort;
+    emit gridOptionsChanged();
+    applyCollectionGrid();
+}
+
+bool LibraryController::isCollectionPinned(qint64 collectionId) const
+{
+    return m_pinnedCollections.contains(collectionId);
+}
+
+void LibraryController::setCollectionPinned(qint64 collectionId, bool pinned)
+{
+    if (collectionId == 0 || m_remote || pinned == m_pinnedCollections.contains(collectionId)) {
+        return;
+    }
+
+    if (pinned) {
+        m_pinnedCollections.append(collectionId);
+    } else {
+        m_pinnedCollections.removeAll(collectionId);
+    }
+
+    QStringList stored;
+    stored.reserve(m_pinnedCollections.size());
+    for (const qint64 id : std::as_const(m_pinnedCollections)) {
+        stored.append(QString::number(id));
+    }
+    m_settings.setValue(QStringLiteral("collections/pinned"), stored);
+    MM_LOG_I() << "collection" << collectionId << (pinned ? "pinned" : "unpinned")
+               << "-" << m_pinnedCollections.size() << "pinned";
+    applyCollectionGrid();
+}
+
+void LibraryController::applyCollectionGrid()
+{
+    const QList<CollectionShelf::Summary> ordered = CollectionShelf::arranged(
+        m_collections, m_collectionSort,
+        m_remote ? QList<qint64>() : m_pinnedCollections);
+    m_collectionGridModel->setItems(CollectionShelf::filtered(ordered, m_collectionFilter));
 }
 
 int LibraryController::collectionGridSize() const
@@ -2787,11 +3228,12 @@ void LibraryController::refreshCollections()
         films, QDate::currentDate(), m_universes, m_mediaRepository.customCollections(),
         m_mediaRepository.hiddenCollectionIds(),
         m_mediaRepository.hiddenCollectionFilmsByScope(),
-        m_mediaRepository.addedCollectionFilmsByScope());
+        m_mediaRepository.addedCollectionFilmsByScope(),
+        m_mediaRepository.lastPlayedByTitle());
 
     m_collections = all;
     m_collectionModel->setItems(all);
-    m_collectionGridModel->setItems(CollectionShelf::filtered(all, m_collectionFilter));
+    applyCollectionGrid();
 
     MM_LOG_D() << "collections arranged:" << m_collectionGridModel->rowCount() << "of"
                << all.size() << "shown, filter" << m_collectionFilter << "in"
@@ -3600,6 +4042,53 @@ void LibraryController::refreshGenreRows()
             }
         }
     }
+
+#if defined(MM_TEST_ROW)
+    static const QStringList kTestTitles = {
+        QStringLiteral("Dune: Part Two"),
+        QStringLiteral("Inglourious Basterds"),
+        QStringLiteral("Icarus"),
+        QStringLiteral("When I Grow Up, I'll Be a Kangaroo"),
+        QStringLiteral("Mission: Impossible - Rogue Nation"),
+        QStringLiteral("Star Wars: The Force Awakens"),
+        QStringLiteral("The Chosen"),
+        QStringLiteral("Bullet Train"),
+        QStringLiteral("The Queen's Gambit"),
+        QStringLiteral("Hawkeye"),
+        QStringLiteral("Vikings"),
+        QStringLiteral("Eternals"),
+        QStringLiteral("A Few Good Men"),
+        QStringLiteral("Inception"),
+        QStringLiteral("Rush Hour 2"),
+        QStringLiteral("The Lord of the Rings: The Return of the King"),
+        QStringLiteral("Stranger Things"),
+        QStringLiteral("Arcane"),
+        QStringLiteral("No Country for Old Men"),
+        QStringLiteral("American Psycho"),
+    };
+    QHash<QString, MediaRecord> byTitle;
+    for (const MediaRecord &title : std::as_const(titles)) {
+        byTitle.insert(title.title.toCaseFolded(), title);
+    }
+    QList<MediaRecord> testTitles;
+    QStringList missing;
+    for (const QString &wanted : kTestTitles) {
+        const auto found = byTitle.constFind(wanted.toCaseFolded());
+        if (found != byTitle.constEnd()) {
+            testTitles.append(found.value());
+        } else {
+            missing.append(wanted);
+        }
+    }
+    if (!testTitles.isEmpty()) {
+        picks.prepend({QStringLiteral(":test"), testTitles, QStringLiteral("Test row")});
+    }
+    MM_LOG_I() << "test row (MM_TEST_ROW) with" << testTitles.size() << "titles"
+               << (missing.isEmpty() ? QString()
+                                     : QStringLiteral(", not in this library: ")
+                                           + missing.join(QStringLiteral(", ")));
+#endif
+
     m_pickRowModel->setRows(picks);
 
     MM_LOG_D() << "home rows for" << m_homeDay.toString(Qt::ISODate) << ":" << rows.size()
@@ -3679,6 +4168,8 @@ void LibraryController::reloadMedia()
 
     m_movieModel->setItems(movies);
     m_showModel->setItems(shows);
+    m_searchTitlesStale = true;
+    m_searchCreditsStale = true;
     m_suggestionModel->setItems(m_mediaRepository.withSuggestions());
     refreshRecentTitles();
     refreshGenreRows();
@@ -3982,6 +4473,31 @@ void LibraryController::setAllWatched(const QStringList &fileHandles, bool watch
     }
     refreshPlayedFiles(fileIds);
     emit fileCountChanged();
+}
+
+int LibraryController::clearContinueWatching()
+{
+    const QList<LibraryFile> files = m_fileRepository.continueWatching(100000);
+    QList<qint64> fileIds;
+    QSet<qint64> shows;
+    for (const LibraryFile &file : files) {
+        fileIds.append(file.id);
+        m_playbackRepository.clear(file.id);
+        const EpisodeRecord episode = m_mediaRepository.episodeForFile(file.id);
+        if (episode.mediaId > 0) {
+            shows.insert(episode.mediaId);
+        }
+    }
+    for (const qint64 show : std::as_const(shows)) {
+        m_playbackRepository.dismissShow(show);
+    }
+    MM_LOG_I() << "continue watching cleared:" << fileIds.size() << "files,"
+               << shows.size() << "shows";
+    if (!fileIds.isEmpty()) {
+        refreshPlayedFiles(fileIds);
+    }
+    emit fileCountChanged();
+    return int(fileIds.size());
 }
 
 void LibraryController::removeFromContinueWatching(qint64 fileId)

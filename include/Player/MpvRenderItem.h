@@ -13,6 +13,7 @@ struct MpvRedrawTarget
 {
     std::mutex lock;
     MpvRenderItem *item = nullptr;
+    MpvController *attachedController = nullptr;
     std::atomic<int> requests{0};
 };
 

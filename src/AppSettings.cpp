@@ -113,6 +113,62 @@ void AppSettings::setDimWatched(bool value)
     emit dimWatchedChanged();
 }
 
+bool AppSettings::previewSound() const
+{
+    return m_settings.value(QStringLiteral("previewSound"), false).toBool();
+}
+
+void AppSettings::setPreviewSound(bool value)
+{
+    if (previewSound() == value) {
+        return;
+    }
+    m_settings.setValue(QStringLiteral("previewSound"), value);
+    emit previewSoundChanged();
+}
+
+bool AppSettings::hoverPreviews() const
+{
+    return m_settings.value(QStringLiteral("hoverPreviews"), true).toBool();
+}
+
+void AppSettings::setHoverPreviews(bool value)
+{
+    if (hoverPreviews() == value) {
+        return;
+    }
+    m_settings.setValue(QStringLiteral("hoverPreviews"), value);
+    emit hoverPreviewsChanged();
+}
+
+bool AppSettings::tvPreviewSound() const
+{
+    return m_settings.value(QStringLiteral("tvPreviewSound"), true).toBool();
+}
+
+void AppSettings::setTvPreviewSound(bool value)
+{
+    if (tvPreviewSound() == value) {
+        return;
+    }
+    m_settings.setValue(QStringLiteral("tvPreviewSound"), value);
+    emit tvPreviewSoundChanged();
+}
+
+int AppSettings::previewTipCount() const
+{
+    return m_settings.value(QStringLiteral("previewTipCount"), 0).toInt();
+}
+
+void AppSettings::setPreviewTipCount(int value)
+{
+    if (previewTipCount() == value) {
+        return;
+    }
+    m_settings.setValue(QStringLiteral("previewTipCount"), value);
+    emit previewTipCountChanged();
+}
+
 bool AppSettings::keepScreenOn() const
 {
     return m_settings.value(QStringLiteral("keepScreenOn"), true).toBool();

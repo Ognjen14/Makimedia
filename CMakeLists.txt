@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(makimedia VERSION 1.0.7 LANGUAGES CXX)
+project(makimedia VERSION 1.0.8 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -14,6 +14,7 @@ option(MM_LOG "Enable MM_LOG logging" ON)
 option(MM_LOG_VERBOSE "Keep debug lines in the log; OFF for a store release keeps info, warnings and errors" ON)
 option(MM_BUILD_TESTS "Build the unit tests" ON)
 option(MM_SHUFFLE_HOME "Testing only: reshuffle the daily home rows on every launch" OFF)
+option(MM_TEST_ROW "Testing only: a Test row on the home page with the titles that strain the player" OFF)
 
 set(MM_VIDEO_SUFFIXES
     mkv mp4 avi mov webm m4v ts m2ts mts wmv flv mpg mpeg ogv 3gp divx vob rmvb)
@@ -37,6 +38,8 @@ add_library(makimedia_core STATIC
     src/Library/BrowseOptions.cpp
     src/Library/GenreShelf.cpp
     src/Library/SimilarTitles.cpp
+    src/Library/SearchIndex.cpp
+    src/Library/PreviewPick.cpp
     src/Library/CollectionShelf.cpp
     src/Library/UniverseCatalog.cpp
     src/Library/CollectionPage.cpp
@@ -88,6 +91,8 @@ add_library(makimedia_core STATIC
     include/Library/BrowseOptions.h
     include/Library/GenreShelf.h
     include/Library/SimilarTitles.h
+    include/Library/SearchIndex.h
+    include/Library/PreviewPick.h
     include/Library/CollectionShelf.h
     include/Library/UniverseCatalog.h
     include/Library/CollectionPage.h
@@ -190,6 +195,7 @@ qt_add_executable(appmakimedia
     src/AppUpdates.cpp
 
     src/Player/MpvController.cpp
+    src/Player/MpvEngine.cpp
     src/Player/MpvRenderItem.cpp
     src/Player/SeekPreviewService.cpp
     src/Player/TrackListModel.cpp
@@ -229,6 +235,8 @@ qt_add_executable(appmakimedia
     include/AppUpdates.h
 
     include/Player/MpvController.h
+    include/Player/MpvEngine.h
+    include/Player/MpvWire.h
     include/Player/MpvRenderItem.h
     include/Player/SeekPreviewService.h
     include/Player/TrackListModel.h
@@ -333,12 +341,23 @@ if(ANDROID)
         src/Platform/Android/AndroidAudioFocus.cpp
         src/Platform/Android/AndroidTransportControls.cpp
         src/Platform/Android/AndroidVideoSurface.cpp
+        src/Player/RemoteMpvEngine.cpp
 
         include/Platform/Android/AndroidMediaSource.h
         include/Platform/Android/AndroidAudioFocus.h
         include/Platform/Android/AndroidTransportControls.h
         include/Platform/Android/AndroidVideoSurface.h
+        include/Player/RemoteMpvEngine.h
     )
+
+    add_library(mmplayerhost SHARED src/PlayerHost/PlayerHost.cpp include/Player/MpvWire.h)
+    target_include_directories(mmplayerhost PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(mmplayerhost PRIVATE cxx_std_17)
+    target_link_libraries(mmplayerhost PRIVATE Libmpv::Libmpv log android)
+    set_target_properties(mmplayerhost PROPERTIES PREFIX "lib" SUFFIX ".so"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+    add_dependencies(appmakimedia mmplayerhost)
+    target_link_libraries(appmakimedia PRIVATE android)
 endif()
 
 target_include_directories(appmakimedia
@@ -352,6 +371,7 @@ target_compile_features(appmakimedia
 target_compile_definitions(appmakimedia
     PRIVATE $<$<BOOL:${MM_LOG}>:MM_LOG_ENABLED>
             $<$<BOOL:${MM_SHUFFLE_HOME}>:MM_SHUFFLE_HOME>
+            $<$<BOOL:${MM_TEST_ROW}>:MM_TEST_ROW>
 )
 
 set_source_files_properties(qml/Singletons/AppTheme.qml
@@ -366,6 +386,8 @@ set_source_files_properties(qml/Singletons/Format.qml
     PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/Singletons/SubtitleColours.qml
     PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/Singletons/HoverPreview.qml
+    PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_qml_module(appmakimedia
     URI makimedia
@@ -376,6 +398,7 @@ qt_add_qml_module(appmakimedia
         qml/Singletons/AppTheme.qml
         qml/Singletons/DevTools.qml
         qml/Singletons/Format.qml
+        qml/Singletons/HoverPreview.qml
         qml/Singletons/Icons.qml
         qml/Singletons/PopupRegistry.qml
         qml/Singletons/SubtitleColours.qml
@@ -393,6 +416,8 @@ qt_add_qml_module(appmakimedia
         qml/Controls/ChipGroup.qml
         qml/Controls/ColourSwatch.qml
         qml/Controls/Divider.qml
+        qml/Controls/PreviewCard.qml
+        qml/Controls/TvPreview.qml
         qml/Controls/FontSizePicker.qml
         qml/Controls/EmptyState.qml
         qml/Controls/FocusRing.qml
@@ -415,6 +440,7 @@ qt_add_qml_module(appmakimedia
         qml/Controls/RowHeader.qml
         qml/Controls/SetupWindow.qml
         qml/Controls/SearchBar.qml
+        qml/Controls/SuggestionCard.qml
         qml/Controls/SectionLabel.qml
         qml/Controls/SeekBar.qml
         qml/Controls/SettledWidth.qml
@@ -527,6 +553,7 @@ qt_add_resources(appmakimedia "ASSETS"
     assets/icons/home.svg
     assets/icons/makimedia-mark.svg
     assets/icons/lock.svg
+    assets/icons/pin.svg
     assets/icons/menu.svg
     assets/icons/mini-player.svg
     assets/icons/more-vertical.svg
@@ -549,6 +576,7 @@ qt_add_resources(appmakimedia "ASSETS"
     assets/icons/tray.svg
     assets/icons/tv-shows.svg
     assets/icons/volume.svg
+    assets/icons/volume-off.svg
 )
 
 set_target_properties(appmakimedia PROPERTIES
@@ -558,7 +586,7 @@ set_target_properties(appmakimedia PROPERTIES
 
 if(ANDROID)
     set_property(TARGET appmakimedia APPEND PROPERTY
-        QT_ANDROID_EXTRA_LIBS ${LIBMPV_RUNTIME_LIBS})
+        QT_ANDROID_EXTRA_LIBS ${LIBMPV_RUNTIME_LIBS} "${CMAKE_CURRENT_BINARY_DIR}/libmmplayerhost.so")
 
     # Android ships no OpenSSL that Qt can link against, so Qt Network has no
     # TLS backend and every HTTPS request fails. Nothing else needs it, which

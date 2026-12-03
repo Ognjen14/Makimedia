@@ -16,6 +16,7 @@ RemoteButton {
     property int totalCount: 0
     property bool completed: false
     property bool custom: false
+    property bool pinned: false
     property real progress: 0
     property bool highlighted: false
 
@@ -303,10 +304,24 @@ RemoteButton {
             }
         }
 
+        ThemedIcon {
+            id: _pinMark
+
+            anchors.left: parent.left
+            anchors.verticalCenter: _title.verticalCenter
+            visible: root.pinned
+            width: visible ? Math.round(AppTheme.fs14 * 1.1) : 0
+            height: width
+            source: Icons.pin
+            tintColor: AppTheme.primary
+            showPlaceholder: false
+        }
+
         Text {
             id: _title
 
             anchors.left: parent.left
+            anchors.leftMargin: root.pinned ? _pinMark.width + AppTheme.spacing4 : 0
             anchors.right: parent.right
             y: root.stackTop + root.stackHeight + AppTheme.spacing10
             text: root.title

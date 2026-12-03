@@ -24,6 +24,14 @@ enum Filter {
     NotStarted = 3
 };
 
+enum Sort {
+    ByName = 0,
+    ByRecentlyWatched = 1,
+    ByRecentlyAdded = 2,
+    ByReleaseYear = 3,
+    ByMostComplete = 4
+};
+
 constexpr qint64 kCustomIdBase = -1000000000;
 
 inline qint64 customId(qint64 customCollectionId)
@@ -66,6 +74,9 @@ struct Summary
     int watched = 0;
     int firstYear = 0;
     int lastYear = 0;
+    qint64 lastAdded = 0;
+    qint64 lastPlayed = 0;
+    bool pinned = false;
     State state = State::NotStarted;
 
     double progress() const { return total > 0 ? double(watched) / double(total) : 0.0; }
@@ -85,6 +96,9 @@ struct Summary
             && watched == other.watched
             && firstYear == other.firstYear
             && lastYear == other.lastYear
+            && lastAdded == other.lastAdded
+            && lastPlayed == other.lastPlayed
+            && pinned == other.pinned
             && state == other.state;
     }
 
@@ -99,9 +113,13 @@ QList<Summary> build(const QList<CollectionRecord> &collections,
                      const QList<CustomCollectionRecord> &custom = {},
                      const QSet<qint64> &hidden = {},
                      const QHash<QString, QSet<qint64>> &hiddenFilms = {},
-                     const QHash<QString, QSet<qint64>> &addedFilms = {});
+                     const QHash<QString, QSet<qint64>> &addedFilms = {},
+                     const QHash<qint64, qint64> &lastPlayed = {});
 
 QList<Summary> filtered(const QList<Summary> &summaries, int filter);
+
+QList<Summary> arranged(const QList<Summary> &summaries, int sort,
+                        const QList<qint64> &pinned);
 
 QString yearsText(int firstYear, int lastYear);
 

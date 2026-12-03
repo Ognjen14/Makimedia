@@ -80,6 +80,8 @@ QVariant CollectionListModel::data(const QModelIndex &index, int role) const
         return item.state == CollectionShelf::State::Completed;
     case CustomRole:
         return item.custom;
+    case PinnedRole:
+        return item.pinned;
     case ArtworkStampRole:
         return stampFor(item);
     default:
@@ -103,6 +105,7 @@ QHash<int, QByteArray> CollectionListModel::roleNames() const
         {ProgressRole, "watchProgress"},
         {CompletedRole, "completed"},
         {CustomRole, "custom"},
+        {PinnedRole, "pinned"},
         {ArtworkStampRole, "artworkStamp"}
     };
 }

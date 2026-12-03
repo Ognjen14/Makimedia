@@ -25,6 +25,14 @@ Item {
     readonly property var model: Library.collectionGrid
     readonly property bool acceptsFocus: true
 
+    readonly property var sortOptions: [
+        qsTr("Name"),
+        qsTr("Recently watched"),
+        qsTr("Recently added"),
+        qsTr("Release year"),
+        qsTr("Most complete")
+    ]
+
     readonly property var filterOptions: [
         qsTr("All"),
         qsTr("In progress"),
@@ -38,7 +46,7 @@ Item {
                 _grid.currentIndex = 0
             _grid.forceActiveFocus()
         } else {
-            _chips.forceActiveFocus()
+            _sortField.forceActiveFocus()
         }
     }
 
@@ -73,6 +81,7 @@ Item {
         Item {
             width: parent.width
             height: Math.max(S.AppTheme.controlHeightSmall + S.AppTheme.spacing4,
+                             _fields.implicitHeight,
                              _sizeSwitch.implicitHeight,
                              _heading.visible ? _heading.implicitHeight : 0)
 
@@ -111,43 +120,42 @@ Item {
                 }
             }
 
-            Ctrl.Rail {
-                id: _chips
+            Row {
+                id: _fields
 
                 anchors.left: _heading.visible ? _heading.right : parent.left
                 anchors.leftMargin: _heading.visible ? S.AppTheme.spacing16 : 0
-                anchors.right: _sizeSwitch.left
-                anchors.rightMargin: S.AppTheme.spacing10
                 anchors.verticalCenter: parent.verticalCenter
-                height: S.AppTheme.controlHeightSmall + S.AppTheme.spacing4
-                spacing: S.AppTheme.spacing8
-                model: root.filterOptions
+                spacing: S.AppTheme.spacing10
 
-                onActiveFocusChanged: {
-                    if (activeFocus)
-                        currentIndex = Library.collectionFilter
+                Ctrl.SelectField {
+                    id: _sortField
+
+                    label: root.compact ? "" : qsTr("Sort")
+                    value: root.sortOptions[Library.collectionSort] || root.sortOptions[0]
+                    onClicked: _sortSheet.open()
+
+                    Keys.onLeftPressed: root.drawerRequested()
+                    Keys.onRightPressed: _filterField.forceActiveFocus()
+                    Keys.onDownPressed: {
+                        if (root.model.count > 0)
+                            root.takeFocus()
+                    }
                 }
 
-                onLeftEdgeReached: root.drawerRequested()
-                onRightEdgeReached: _sizeSwitch.forceActiveFocus()
-                onActivated: (index) => Library.collectionFilter = index
-                Keys.onDownPressed: {
-                    if (root.model.count > 0)
-                        root.takeFocus()
-                }
+                Ctrl.SelectField {
+                    id: _filterField
 
-                delegate: Ctrl.PillChip {
-                    id: _chip
+                    label: root.compact ? "" : qsTr("Show")
+                    value: root.filterOptions[Library.collectionFilter] || root.filterOptions[0]
+                    onClicked: _filterSheet.open()
 
-                    required property int index
-                    required property string modelData
-
-                    y: S.AppTheme.spacing2
-                    text: _chip.modelData
-                    selected: Library.collectionFilter === _chip.index
-                    highlighted: _chips.activeFocus && _chip.ListView.isCurrentItem
-
-                    onClicked: Library.collectionFilter = _chip.index
+                    Keys.onLeftPressed: _sortField.forceActiveFocus()
+                    Keys.onRightPressed: _sizeSwitch.forceActiveFocus()
+                    Keys.onDownPressed: {
+                        if (root.model.count > 0)
+                            root.takeFocus()
+                    }
                 }
             }
 
@@ -173,7 +181,7 @@ Item {
                 size: Library.collectionGridSize
 
                 onChosen: (size) => Library.collectionGridSize = size
-                onLeftEdgeReached: _chips.forceActiveFocus()
+                onLeftEdgeReached: _filterField.forceActiveFocus()
                 onDownRequested: {
                     if (root.model.count > 0)
                         root.takeFocus()
@@ -214,7 +222,7 @@ Item {
 
         Keys.onUpPressed: (event) => {
             if (_grid.currentIndex < root.columnCount) {
-                _chips.forceActiveFocus()
+                _sortField.forceActiveFocus()
                 event.accepted = true
             } else {
                 event.accepted = false
@@ -254,6 +262,7 @@ Item {
             required property int totalCount
             required property bool completed
             required property bool custom
+            required property bool pinned
             required property real watchProgress
             required property int artworkStamp
 
@@ -291,11 +300,12 @@ Item {
                 totalCount: _cell.totalCount
                 completed: _cell.completed
                 custom: _cell.custom
+                pinned: _cell.pinned
                 progress: _cell.watchProgress
 
                 onClicked: root.collectionRequested(_cell.collectionId)
 
-                menuEnabled: !System.isTelevision
+                menuEnabled: !System.isTelevision && !Streaming.connected
 
                 onMenuRequested: root.menuRequested(_cell.collectionId, _cell.name, _cell.custom)
             }
@@ -322,5 +332,23 @@ Item {
         message: Library.collections.count > 0
                  ? qsTr("Choose another option above.")
                  : qsTr("A film series appears here once one of its films is matched.")
+    }
+
+    Ctrl.ChoiceSheet {
+        id: _sortSheet
+
+        title: qsTr("Sort by")
+        options: root.sortOptions
+        selectedIndex: Library.collectionSort
+        onChosen: (index) => Library.collectionSort = index
+    }
+
+    Ctrl.ChoiceSheet {
+        id: _filterSheet
+
+        title: qsTr("Show")
+        options: root.filterOptions
+        selectedIndex: Library.collectionFilter
+        onChosen: (index) => Library.collectionFilter = index
     }
 }

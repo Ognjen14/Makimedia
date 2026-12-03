@@ -13,18 +13,21 @@
 #include "Library/LibraryChange.h"
 #include "Library/MediaListModel.h"
 #include "Library/RemovedFileModel.h"
+#include "Library/SearchIndex.h"
 #include "Library/ShowEpisodeModel.h"
 #include "Library/UnmatchedShowModel.h"
 #include "Platform/MediaFileInfo.h"
 
 #include <QAbstractItemModel>
 #include <QDate>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QList>
 #include <QObject>
 #include <QSet>
 #include <QSettings>
 #include <QTimer>
+#include <QVariant>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QQueue>
@@ -73,6 +76,8 @@ class LibraryController : public QObject
     Q_PROPERTY(bool searchEpisodesCapped READ searchEpisodesCapped NOTIFY searchChanged FINAL)
     Q_PROPERTY(bool searchFilesCapped READ searchFilesCapped NOTIFY searchChanged FINAL)
     Q_PROPERTY(QString searchQuery READ searchQuery NOTIFY searchChanged FINAL)
+    Q_PROPERTY(QVariantList searchPeople READ searchPeople NOTIFY searchChanged FINAL)
+    Q_PROPERTY(QVariantMap searchPerson READ searchPerson NOTIFY searchChanged FINAL)
     Q_PROPERTY(int sortMode READ sortMode WRITE setSortMode NOTIFY browseOptionsChanged FINAL)
     Q_PROPERTY(int filterMode READ filterMode WRITE setFilterMode NOTIFY browseOptionsChanged FINAL)
     Q_PROPERTY(bool hasCustomOptions READ hasCustomOptions NOTIFY browseOptionsChanged FINAL)
@@ -102,6 +107,7 @@ class LibraryController : public QObject
     Q_PROPERTY(QVariantList hiddenCollections READ hiddenCollections NOTIFY hiddenCollectionsChanged FINAL)
     Q_PROPERTY(QVariantList hiddenCollectionFilms READ hiddenCollectionFilms NOTIFY hiddenCollectionsChanged FINAL)
     Q_PROPERTY(int collectionFilter READ collectionFilter WRITE setCollectionFilter NOTIFY gridOptionsChanged FINAL)
+    Q_PROPERTY(int collectionSort READ collectionSort WRITE setCollectionSort NOTIFY gridOptionsChanged FINAL)
     Q_PROPERTY(int collectionGridSize READ collectionGridSize WRITE setCollectionGridSize NOTIFY gridOptionsChanged FINAL)
     Q_PROPERTY(QStringList movieGenres READ movieGenres NOTIFY gridGenresChanged FINAL)
     Q_PROPERTY(QStringList showGenres READ showGenres NOTIFY gridGenresChanged FINAL)
@@ -167,6 +173,8 @@ public:
     bool searchEpisodesCapped() const;
     bool searchFilesCapped() const;
     QString searchQuery() const;
+    QVariantList searchPeople() const;
+    QVariantMap searchPerson() const;
     int sortMode() const;
     void setSortMode(int mode);
     int filterMode() const;
@@ -176,6 +184,10 @@ public:
 
     Q_INVOKABLE void search(const QString &query);
     Q_INVOKABLE void clearSearch();
+    Q_INVOKABLE QVariant searchReason(qint64 mediaId) const;
+    Q_INVOKABLE QVariantList suggest(const QString &text, int limit);
+    Q_INVOKABLE void openPerson(const QString &name);
+    Q_INVOKABLE void closePerson();
 
     BrowseListModel *browseEntries() const;
     MediaListModel *movies() const;
@@ -221,6 +233,8 @@ public:
     Q_INVOKABLE QVariantMap collectionOfMedia(qint64 mediaId) const;
     Q_INVOKABLE void hideCollection(qint64 collectionId, const QString &name);
     Q_INVOKABLE void restoreCollection(qint64 collectionId);
+    Q_INVOKABLE bool isCollectionPinned(qint64 collectionId) const;
+    Q_INVOKABLE void setCollectionPinned(qint64 collectionId, bool pinned);
     Q_INVOKABLE void hideCollectionFilm(qint64 collectionId,
                                         qint64 tmdbId,
                                         const QString &title);
@@ -232,6 +246,8 @@ public:
     QVariantList hiddenCollectionFilms() const;
     int collectionFilter() const;
     void setCollectionFilter(int filter);
+    int collectionSort() const;
+    void setCollectionSort(int sort);
     int collectionGridSize() const;
     void setCollectionGridSize(int size);
     void refreshCollections();
@@ -271,6 +287,7 @@ public:
 
     Q_INVOKABLE void noteUi(const QString &what) const;
     Q_INVOKABLE QVariantMap surpriseMe(qint64 notThisOne) const;
+    Q_INVOKABLE QVariantMap previewFor(qint64 mediaId) const;
     ShowEpisodeModel *showEpisodes() const;
     QString browsePath() const;
     QString browseName() const;
@@ -359,6 +376,7 @@ public:
     Q_INVOKABLE void setWatched(qint64 fileId, bool watched);
     Q_INVOKABLE void setAllWatched(const QStringList &fileHandles, bool watched);
     Q_INVOKABLE void removeFromContinueWatching(qint64 fileId);
+    Q_INVOKABLE int clearContinueWatching();
 
 signals:
     void scanningChanged();
@@ -386,6 +404,7 @@ signals:
 
 private:
     void connectPlatform();
+    void applyCollectionGrid();
     void beginScan(qint64 folderId);
     void endQuietScan(bool notify);
     bool addManagedRoot(const QString &handle, const QString &displayName);
@@ -428,6 +447,11 @@ private:
     void rescanFoldersQuiet(const QList<qint64> &folderIds);
     void reloadCurrentView();
     QList<LibraryFile> applyOptions(const QList<LibraryFile> &files) const;
+    void runSearch(const QString &query);
+    void ensureSearchIndex();
+    QVariantMap personEntry(const SearchIndex::PersonHit &person) const;
+    QVariantMap titleEntry(const MediaRecord &title, const QString &reason) const;
+    QString creditReason(int kind, const QString &person, const QString &role) const;
 
     enum class View {
         Folder,
@@ -467,6 +491,13 @@ private:
     QStringList m_reportedUnavailable;
     QSettings m_settings;
     QString m_searchQuery;
+    QVariantList m_searchPeople;
+    QVariantMap m_searchPerson;
+    QHash<qint64, QString> m_searchReasons;
+    SearchIndex m_searchIndex;
+    bool m_searchTitlesStale = true;
+    bool m_searchCreditsStale = true;
+    QElapsedTimer m_searchCreditsAge;
     QString m_launchPath;
     int m_sortMode = SortRecentlyAdded;
     int m_filterMode = FilterEverything;
@@ -488,6 +519,8 @@ private:
     QString m_pickerQuery;
     int m_pickerKind = 0;
     int m_collectionFilter = 0;
+    int m_collectionSort = 0;
+    QList<qint64> m_pinnedCollections;
     int m_collectionGridSize = 1;
     QList<UniverseCatalog::Universe> m_universes;
     QList<CollectionShelf::Summary> m_collections;

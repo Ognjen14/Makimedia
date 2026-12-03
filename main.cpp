@@ -74,7 +74,7 @@ int main(int argc, char *argv[])
 
     app.setOrganizationName(QStringLiteral("TopicDev"));
     app.setApplicationName(QStringLiteral("Makimedia"));
-    app.setApplicationVersion(QStringLiteral("1.0.7"));
+    app.setApplicationVersion(QStringLiteral("1.0.8"));
 
 #ifdef Q_OS_WIN
     app.setQuitOnLastWindowClosed(false);
@@ -108,6 +108,7 @@ int main(int argc, char *argv[])
         format.setAlphaBufferSize(8);
         QSurfaceFormat::setDefaultFormat(format);
 
+        AndroidVideoSurface::preview();
         AndroidVideoSurface::instance()->create();
     }
 #endif
@@ -136,6 +137,11 @@ int main(int argc, char *argv[])
     mpvController.setAudioFocus(platformServices.audioFocus());
     mpvController.setTransportControls(platformServices.transportControls());
     qmlRegisterSingletonInstance("com.topicdev.makimedia", 1, 0, "MpvPlayer", &mpvController);
+
+    MpvController previewController(MpvController::Role::Preview);
+    previewController.configureForPreview();
+    qmlRegisterSingletonInstance("com.topicdev.makimedia", 1, 0, "PreviewPlayer",
+                                 &previewController);
 
     qmlRegisterUncreatableType<FolderListModel>(
         "com.topicdev.makimedia", 1, 0, "FolderListModel",

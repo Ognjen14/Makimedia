@@ -413,6 +413,25 @@ QHash<qint64, qint64> MediaRepository::lastAddedByTitle() const
     return added;
 }
 
+QHash<qint64, qint64> MediaRepository::lastPlayedByTitle() const
+{
+    QHash<qint64, qint64> played;
+
+    QSqlQuery query(m_database.handle());
+    if (!query.exec(QStringLiteral(
+            "SELECT fm.media_id, MAX(p.last_played) FROM file_media fm"
+            " JOIN playback_state p ON p.file_id = fm.file_id"
+            " WHERE fm.media_id IS NOT NULL AND p.last_played > 0"
+            " GROUP BY fm.media_id"))) {
+        MM_LOG_E() << "could not read when titles were played" << query.lastError().text();
+        return played;
+    }
+    while (query.next()) {
+        played.insert(query.value(0).toLongLong(), query.value(1).toLongLong());
+    }
+    return played;
+}
+
 QList<QPair<qint64, qint64>> MediaRepository::recentlyFinishedTitles(int limit) const
 {
     QList<QPair<qint64, qint64>> finished;
@@ -476,6 +495,36 @@ QHash<qint64, QList<CreditRecord>> MediaRepository::leadCredits(int castPerTitle
             ++seen;
         }
         credits[mediaId].append(credit);
+    }
+    return credits;
+}
+
+QList<QPair<qint64, CreditRecord>> MediaRepository::searchableCredits() const
+{
+    QList<QPair<qint64, CreditRecord>> credits;
+
+    QSqlQuery query(m_database.handle());
+    query.setForwardOnly(true);
+    query.prepare(QStringLiteral(
+        "SELECT media_id, kind, name, role, profile_path FROM credits"
+        " WHERE episode_id = 0 AND kind IN (:cast, :director, :creator)"
+        " ORDER BY media_id, sort"));
+    query.bindValue(QStringLiteral(":cast"), int(CreditRecord::Cast));
+    query.bindValue(QStringLiteral(":director"), int(CreditRecord::Director));
+    query.bindValue(QStringLiteral(":creator"), int(CreditRecord::Creator));
+
+    if (!query.exec()) {
+        MM_LOG_W() << "could not read the credits for search" << query.lastError().text();
+        return credits;
+    }
+
+    while (query.next()) {
+        CreditRecord credit;
+        credit.kind = query.value(1).toInt();
+        credit.name = query.value(2).toString();
+        credit.role = query.value(3).toString();
+        credit.profilePath = query.value(4).toString();
+        credits.append({query.value(0).toLongLong(), credit});
     }
     return credits;
 }
@@ -1113,6 +1162,16 @@ bool MediaRepository::markSeasonCreditsFetched(qint64 mediaId, int season)
     return true;
 }
 
+namespace {
+
+constexpr qint64 kShowCastCreditedSince = 1795418800;
+
+const QString kNeedsCredits = QStringLiteral(
+    "m.tmdb_id > 0 AND (c.media_id IS NULL"
+    " OR (m.kind = 'tv' AND c.fetched_at < :since))");
+
+}
+
 QList<qint64> MediaRepository::titlesWithoutCredits(int limit) const
 {
     QList<qint64> titles;
@@ -1120,8 +1179,9 @@ QList<qint64> MediaRepository::titlesWithoutCredits(int limit) const
     query.prepare(QStringLiteral(
         "SELECT m.id FROM media m "
         "LEFT JOIN fetched_credits c ON c.media_id = m.id "
-        "WHERE c.media_id IS NULL AND m.tmdb_id > 0 "
-        "ORDER BY m.id LIMIT :limit"));
+        "WHERE ") + kNeedsCredits + QStringLiteral(
+        " ORDER BY m.id LIMIT :limit"));
+    query.bindValue(QStringLiteral(":since"), kShowCastCreditedSince);
     query.bindValue(QStringLiteral(":limit"), limit);
 
     if (!query.exec()) {
@@ -1160,11 +1220,12 @@ QList<QPair<qint64, int>> MediaRepository::seasonsWithoutCredits(int limit) cons
 int MediaRepository::titlesWithoutCreditsCount() const
 {
     QSqlQuery query(m_database.handle());
-    if (!query.exec(QStringLiteral(
-            "SELECT COUNT(*) FROM media m "
-            "LEFT JOIN fetched_credits c ON c.media_id = m.id "
-            "WHERE c.media_id IS NULL AND m.tmdb_id > 0"))
-        || !query.next()) {
+    query.prepare(QStringLiteral(
+        "SELECT COUNT(*) FROM media m "
+        "LEFT JOIN fetched_credits c ON c.media_id = m.id "
+        "WHERE ") + kNeedsCredits);
+    query.bindValue(QStringLiteral(":since"), kShowCastCreditedSince);
+    if (!query.exec() || !query.next()) {
         return 0;
     }
     return query.value(0).toInt();

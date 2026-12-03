@@ -92,7 +92,26 @@ RemoteButton {
 
     signal contextRequested()
 
-    onPressAndHold: root.contextRequested()
+    property var previewId: 0
+    readonly property Item artItem: _art
+
+    onHoveredChanged: {
+        if (root.previewId)
+            HoverPreview.tileHovered(root, root.previewId, root.hovered)
+    }
+    onPreviewIdChanged: HoverPreview.tileGone(root)
+    onFocusedChanged: {
+        if (root.previewId)
+            HoverPreview.tileFocused(root, root.previewId, root.focused)
+    }
+    Component.onDestruction: HoverPreview.tileGone(root)
+
+    onPressAndHold: {
+        if (root.previewId && HoverPreview.touchTriggers && HoverPreview.supported)
+            HoverPreview.openNow(root, root.previewId)
+        else
+            root.contextRequested()
+    }
 
     TapHandler {
         acceptedDevices: PointerDevice.Mouse
@@ -151,7 +170,7 @@ RemoteButton {
                         height: root.topCropArt
                                 ? width * AppTheme.posterAspectRatio
                                 : parent.height
-                        source: root.artSource
+                        source: root.visible ? root.artSource : ""
                         sourceSize.width: Math.ceil(width * Screen.devicePixelRatio / 128) * 128
                         sourceSize.height: Math.ceil(height * Screen.devicePixelRatio / 128) * 128
                         fillMode: root.topCropArt ? Image.PreserveAspectFit

@@ -241,6 +241,10 @@ private:
         MM_LOG_I() << "mpv render context created";
 
         m_controller = controller;
+        {
+            const std::lock_guard<std::mutex> guard(m_redrawTarget->lock);
+            m_redrawTarget->attachedController = controller;
+        }
         QMetaObject::invokeMethod(controller, "setRenderContextActive",
                                   Qt::QueuedConnection, Q_ARG(bool, true));
     }
@@ -282,8 +286,17 @@ MpvRenderItem::MpvRenderItem(QQuickItem *parent)
 
 MpvRenderItem::~MpvRenderItem()
 {
-    const std::lock_guard<std::mutex> guard(m_redrawTarget->lock);
-    m_redrawTarget->item = nullptr;
+    MpvController *attached = nullptr;
+    {
+        const std::lock_guard<std::mutex> guard(m_redrawTarget->lock);
+        m_redrawTarget->item = nullptr;
+        attached = m_redrawTarget->attachedController;
+        m_redrawTarget->attachedController = nullptr;
+    }
+
+    if (attached) {
+        attached->setRenderContextActive(false);
+    }
 }
 
 MpvController *MpvRenderItem::controller() const

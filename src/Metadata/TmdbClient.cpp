@@ -1108,6 +1108,69 @@ std::vector<TmdbCreditDto> readCast(const QJsonArray &array)
     return cast;
 }
 
+std::vector<TmdbCreditDto> readAggregateCast(const QJsonArray &array)
+{
+    struct Candidate
+    {
+        TmdbCreditDto credit;
+        int episodes = 0;
+    };
+
+    std::vector<Candidate> candidates;
+    for (const QJsonValue &value : array)
+    {
+        if (!value.isObject())
+        {
+            continue;
+        }
+
+        const QJsonObject person = value.toObject();
+        const QString name = person.value(QStringLiteral("name")).toString();
+        if (name.isEmpty())
+        {
+            continue;
+        }
+
+        QString character;
+        int characterEpisodes = -1;
+        for (const QJsonValue &roleValue : person.value(QStringLiteral("roles")).toArray())
+        {
+            const QJsonObject role = roleValue.toObject();
+            const QString played = role.value(QStringLiteral("character")).toString();
+            const int episodes = role.value(QStringLiteral("episode_count")).toInt();
+            if (!played.isEmpty() && episodes > characterEpisodes)
+            {
+                character = played;
+                characterEpisodes = episodes;
+            }
+        }
+
+        Candidate candidate;
+        candidate.credit.name = name.toUtf8().toStdString();
+        candidate.credit.role = character.toUtf8().toStdString();
+        candidate.credit.profilePath =
+            optionalPath(person.value(QStringLiteral("profile_path")));
+        candidate.episodes = person.value(QStringLiteral("total_episode_count")).toInt();
+        candidates.push_back(std::move(candidate));
+    }
+
+    std::stable_sort(candidates.begin(), candidates.end(),
+                     [](const Candidate &a, const Candidate &b) {
+                         return a.episodes > b.episodes;
+                     });
+
+    std::vector<TmdbCreditDto> cast;
+    for (Candidate &candidate : candidates)
+    {
+        if (int(cast.size()) >= kCastKept)
+        {
+            break;
+        }
+        cast.push_back(std::move(candidate.credit));
+    }
+    return cast;
+}
+
 bool isWritingJob(const QString &job, const QString &department)
 {
     return department.compare(QLatin1String("Writing"), Qt::CaseInsensitive) == 0
@@ -1269,7 +1332,12 @@ TmdbClient::TitleDetailsResult parseTitleDetails(const QJsonObject &object,
     dto.certification = readCertification(object, mediaType);
 
     const QJsonObject credits = object.value(QStringLiteral("credits")).toObject();
-    dto.cast = readCast(credits.value(QStringLiteral("cast")).toArray());
+    dto.cast = readAggregateCast(object.value(QStringLiteral("aggregate_credits"))
+                                     .toObject().value(QStringLiteral("cast")).toArray());
+    if (dto.cast.empty())
+    {
+        dto.cast = readCast(credits.value(QStringLiteral("cast")).toArray());
+    }
     readCrew(credits.value(QStringLiteral("crew")).toArray(),
              dto.directors,
              dto.writers);
