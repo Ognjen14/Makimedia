@@ -12,7 +12,7 @@ Item {
 
     property int playLimitMs: 30000
     property int firstFrameLimitMs: 14000
-    property int soundVolume: 84
+    property int soundVolume: 100
 
     property var info: ({})
     property bool open: false

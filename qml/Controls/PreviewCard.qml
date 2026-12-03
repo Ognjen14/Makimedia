@@ -8,7 +8,7 @@ Item {
     id: root
 
     property int playLimitMs: 30000
-    property int soundVolume: 60
+    property int soundVolume: 100
 
     Component.onCompleted: {
         PreviewPlayer.volume = root.soundVolume

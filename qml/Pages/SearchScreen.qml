@@ -33,6 +33,7 @@ Item {
     }
 
     function focusAfterPerson() {
+        _column.forceLayout()
         if (root.showsPeople) {
             _peopleRow.forceActiveFocus()
             root.showSection(_peopleRow)
@@ -226,6 +227,7 @@ Item {
     }
 
     function focusFirstSection() {
+        _column.forceLayout()
         const sections = root.sectionsInOrder()
         if (sections.length > 0) {
             sections[0].forceActiveFocus()
