@@ -90,7 +90,7 @@ android {
         minSdkVersion qtMinSdkVersion
         targetSdkVersion 36
         ndk.abiFilters = qtTargetAbiList.split(",")
-        versionCode 7
+        versionCode 8
         versionName "1.0.8"
         applicationId "com.topicdev.makimedia.org"
     }

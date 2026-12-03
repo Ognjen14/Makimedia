@@ -354,6 +354,7 @@ if(ANDROID)
     target_include_directories(mmplayerhost PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_compile_features(mmplayerhost PRIVATE cxx_std_17)
     target_link_libraries(mmplayerhost PRIVATE Libmpv::Libmpv log android)
+    target_link_options(mmplayerhost PRIVATE "-Wl,-z,max-page-size=16384")
     set_target_properties(mmplayerhost PROPERTIES PREFIX "lib" SUFFIX ".so"
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
     add_dependencies(appmakimedia mmplayerhost)
