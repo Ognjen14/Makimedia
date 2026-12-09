@@ -545,6 +545,17 @@ Item {
                                         anchors.fill: parent
                                         radius: _still.radius
 
+                                        Ctrl.MissingStill {
+                                            anchors.fill: parent
+                                            visible: (_episode.model.stillPath || "").length === 0
+                                                     && (_episode.model.frame || "").length === 0
+                                            backdropSource: visible
+                                                            ? Metadata.backdropUrl(root.show.seasonBackdropPath
+                                                                                   || root.info.backdropPath || "", 300)
+                                                            : ""
+                                            labelSize: S.AppTheme.fs11
+                                        }
+
                                         Image {
                                             anchors.fill: parent
                                             source: {
@@ -575,17 +586,6 @@ Item {
                                                 color: S.AppTheme.primary
                                             }
                                         }
-                                    }
-
-                                    Ctrl.ThemedIcon {
-                                        anchors.centerIn: parent
-                                        width: 22
-                                        height: 22
-                                        visible: (_episode.model.stillPath || "").length === 0
-                                                 && (_episode.model.frame || "").length === 0
-                                        source: S.Icons.noVideo
-                                        tintColor: S.AppTheme.textDisabled
-                                        showPlaceholder: false
                                     }
 
                                     Rectangle {

@@ -438,6 +438,7 @@ qt_add_qml_module(appmakimedia
         qml/Controls/RemoteButton.qml
         qml/Controls/RemoteKeyboard.qml
         qml/Controls/RoundedClip.qml
+        qml/Controls/MissingStill.qml
         qml/Controls/RowHeader.qml
         qml/Controls/SetupWindow.qml
         qml/Controls/SearchBar.qml

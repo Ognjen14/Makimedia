@@ -424,6 +424,16 @@ Item {
                                 anchors.fill: parent
                                 radius: _nextSurface.radius
 
+                                Ctrl.MissingStill {
+                                    anchors.fill: parent
+                                    visible: (root.nextEpisode.stillPath || "").length === 0
+                                             && root.nextEpisodeFrame.length === 0
+                                    backdropSource: visible
+                                                    ? Metadata.backdropUrl(root.metadata.backdropPath || "", 780)
+                                                    : ""
+                                    labelSize: S.AppTheme.fs16
+                                }
+
                                 Image {
                                     anchors.fill: parent
                                     source: {

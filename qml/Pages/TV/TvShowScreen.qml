@@ -608,6 +608,17 @@ Item {
                             anchors.fill: parent
                             radius: _stillSurface.radius
 
+                            Ctrl.MissingStill {
+                                anchors.fill: parent
+                                visible: (_episode.model.stillPath || "").length === 0
+                                         && (_episode.model.frame || "").length === 0
+                                backdropSource: visible
+                                                ? Metadata.backdropUrl(root.show.seasonBackdropPath
+                                                                       || root.info.backdropPath || "", 780)
+                                                : ""
+                                labelSize: S.AppTheme.fs16
+                            }
+
                             Image {
                                 anchors.fill: parent
                                 source: {
