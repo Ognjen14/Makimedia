@@ -63,6 +63,16 @@ QtObject {
                         : qsTr("Continue S%1 E%2").arg(season).arg(episode)
     }
 
+    function showNextUpLabel(entry) {
+        if (entry.rewatch === true)
+            return qsTr("Rewatch S%1 E%2").arg(entry.season).arg(entry.episode)
+        if ((entry.resumeSeconds || 0) > 0)
+            return qsTr("Resume S%1 E%2").arg(entry.season).arg(entry.episode)
+        if (entry.fresh === true)
+            return qsTr("Play S%1 E%2").arg(entry.season).arg(entry.episode)
+        return qsTr("Continue S%1 E%2").arg(entry.season).arg(entry.episode)
+    }
+
     function episodeCode(season, episode) {
         return qsTr("S%1E%2").arg(String(season).padStart(2, "0"))
                              .arg(String(episode).padStart(2, "0"))

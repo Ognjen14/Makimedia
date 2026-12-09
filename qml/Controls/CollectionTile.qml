@@ -10,6 +10,7 @@ RemoteButton {
 
     property url artSource
     property var behindSources: []
+    property var mosaicSources: []
     property string title
     property string meta
     property int watchedCount: 0
@@ -163,11 +164,35 @@ RemoteButton {
 
                         Image {
                             anchors.fill: parent
-                            source: root.artSource
+                            source: root.mosaicSources.length > 0 ? "" : root.artSource
                             sourceSize.width: Math.ceil(width * Screen.devicePixelRatio / 128) * 128
                             fillMode: Image.PreserveAspectCrop
                             asynchronous: true
                             visible: status === Image.Ready
+                        }
+
+                        Grid {
+                            id: _mosaic
+
+                            anchors.fill: parent
+                            visible: root.mosaicSources.length > 0
+                            columns: 2
+                            spacing: 2
+
+                            Repeater {
+                                model: root.mosaicSources.length > 0 ? 4 : 0
+
+                                delegate: Image {
+                                    required property int index
+
+                                    width: (_mosaic.width - _mosaic.spacing) / 2
+                                    height: (_mosaic.height - _mosaic.spacing) / 2
+                                    source: root.mosaicSources[index % root.mosaicSources.length]
+                                    sourceSize.width: Math.ceil(width * Screen.devicePixelRatio / 64) * 64
+                                    fillMode: Image.PreserveAspectCrop
+                                    asynchronous: true
+                                }
+                            }
                         }
 
                         Rectangle {

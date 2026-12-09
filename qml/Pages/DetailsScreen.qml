@@ -160,6 +160,15 @@ Item {
     }
 
     property var nextEpisode: ({})
+    onNextEpisodeChanged: {
+        if ((nextEpisode.stillPath || "").length === 0 && (nextEpisode.handle || "").length > 0)
+            Library.wantEpisodeFrame(nextEpisode.handle)
+    }
+    readonly property string nextEpisodeFrame: {
+        void Library.frameRevision
+        return (nextEpisode.stillPath || "").length === 0
+               ? Library.episodeFrame(nextEpisode.handle || "") : ""
+    }
     readonly property bool hasNextEpisode:
         (nextEpisode.handle || "").length > 0
 
@@ -780,8 +789,9 @@ Item {
                             anchors.fill: parent
                             source: {
                                 void Metadata.artworkRevision
-                                return Metadata.stillUrl(
-                                            root.nextEpisode.stillPath || "", 300)
+                                return (root.nextEpisode.stillPath || "").length > 0
+                                       ? Metadata.stillUrl(root.nextEpisode.stillPath, 300)
+                                       : root.nextEpisodeFrame
                             }
                             sourceSize.width: Math.ceil(parent.width * Screen.devicePixelRatio)
                             sourceSize.height: Math.ceil(parent.height * Screen.devicePixelRatio)
@@ -796,6 +806,7 @@ Item {
                         width: 22
                         height: 22
                         visible: (root.nextEpisode.stillPath || "").length === 0
+                                 && root.nextEpisodeFrame.length === 0
                         source: S.Icons.noVideo
                         tintColor: S.AppTheme.textDisabled
                         showPlaceholder: false

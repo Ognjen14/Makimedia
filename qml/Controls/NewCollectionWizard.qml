@@ -17,10 +17,18 @@ Item {
     property var picks: []
     property var createdId: 0
     property bool reordering: false
+    property string mode: "create"
+    property var targetId: 0
+    property string targetName: ""
+    property var lockedTmdbIds: []
 
+    readonly property bool editing: mode === "edit"
+    readonly property bool adding: mode === "add"
     readonly property int lastStep: 3
     readonly property bool canLeaveNameStep: collectionName.trim().length > 0
-    readonly property bool canLeavePickStep: picks.length >= 2
+    readonly property bool canLeavePickStep: picks.length >= (adding ? 1 : 2)
+    readonly property bool canSave: adding ? picks.length >= 1
+                                           : canLeaveNameStep && picks.length >= 2
     readonly property bool wide: width >= 620
 
     readonly property int pickedRuntime: {
@@ -42,18 +50,88 @@ Item {
     signal cancelled()
     signal openRequested(var collectionId)
 
+    function prepare(kind) {
+        _searchField.text = ""
+        Library.pickerQuery = ""
+        Library.pickerKind = kind
+        opened = true
+        PopupRegistry.register(root)
+    }
+
     function open() {
+        mode = "create"
+        targetId = 0
+        targetName = ""
+        lockedTmdbIds = []
         step = 1
         createdId = 0
         collectionName = ""
         description = ""
         coverMode = "mosaic"
         picks = []
-        Library.pickerQuery = ""
-        Library.pickerKind = 0
-        opened = true
-        PopupRegistry.register(root)
+        prepare(0)
         _nameField.forceActiveFocus()
+    }
+
+    function edit(collectionId, which) {
+        const draft = Library.customCollectionDraft(collectionId)
+        if ((draft.name || "").length === 0)
+            return
+        mode = "edit"
+        targetId = collectionId
+        targetName = draft.name
+        lockedTmdbIds = []
+        step = which || 1
+        createdId = 0
+        collectionName = draft.name
+        description = draft.description || ""
+        coverMode = draft.coverMode || "mosaic"
+        picks = draft.picks || []
+        prepare(0)
+        if (step === 1)
+            _nameField.forceActiveFocus()
+        else if (step === 2)
+            _searchField.forceActiveFocus()
+        else
+            dropFocus()
+    }
+
+    function addTo(collectionId, name, tmdbIds) {
+        mode = "add"
+        targetId = collectionId
+        targetName = name
+        lockedTmdbIds = tmdbIds || []
+        step = 2
+        createdId = 0
+        collectionName = ""
+        description = ""
+        coverMode = "mosaic"
+        picks = []
+        prepare(1)
+        _searchField.forceActiveFocus()
+    }
+
+    function isLocked(tmdbId) {
+        return adding && lockedTmdbIds.indexOf(tmdbId) >= 0
+    }
+
+    function save() {
+        if (!canSave)
+            return
+        if (adding) {
+            const films = []
+            for (let i = 0; i < picks.length; ++i)
+                films.push({ "tmdbId": picks[i].tmdbId, "title": picks[i].title })
+            Library.addFilmsToCollection(root.targetId, films)
+            close()
+            return
+        }
+        const ids = []
+        for (let i = 0; i < picks.length; ++i)
+            ids.push(picks[i].mediaId)
+        if (Library.updateCollection(root.targetId, root.collectionName.trim(),
+                                     root.description, root.coverMode, ids))
+            close()
     }
 
     function dropFocus() {
@@ -93,10 +171,12 @@ Item {
     }
 
     function removePick(at) {
+        if (editing && picks.length <= 2)
+            return
         const kept = picks.slice()
         kept.splice(at, 1)
         picks = kept
-        if (picks.length < 2)
+        if (picks.length < 2 && !adding)
             step = 2
     }
 
@@ -150,6 +230,10 @@ Item {
     function back() {
         if (step === 4)
             return
+        if (editing || adding) {
+            cancel()
+            return
+        }
         dropFocus()
         if (step > 1)
             step = step - 1
@@ -160,10 +244,14 @@ Item {
     function stepTitle(which) {
         switch (which) {
         case 1:
-            return qsTr("New collection")
+            return root.editing ? qsTr("Name & cover") : qsTr("New collection")
         case 2:
-            return qsTr("Pick films")
+            if (root.adding)
+                return qsTr("Add a movie")
+            return root.editing ? qsTr("Add or remove films") : qsTr("Pick films")
         case 3:
+            if (root.editing)
+                return qsTr("Edit order")
             return qsTr("Order & review")
         default:
             return root.collectionName
@@ -173,8 +261,14 @@ Item {
     function stepHint(which) {
         switch (which) {
         case 1:
-            return qsTr("Name it and choose a cover.")
+            return root.editing ? root.targetName : qsTr("Name it and choose a cover.")
         case 2:
+            if (root.adding)
+                return qsTr("Adding to %1. Movies already in it are greyed out.")
+                        .arg(root.targetName)
+            if (root.editing)
+                return qsTr("%1. Tap to add or remove, numbers show the order.")
+                        .arg(root.targetName)
             return qsTr("Tap to select. Numbers show the order you picked.")
         case 3:
             return root.collectionName
@@ -349,8 +443,10 @@ Item {
         id: _panel
 
         anchors.centerIn: parent
-        width: Math.min(root.width - 2 * AppTheme.spacing20, 760)
-        height: Math.min(root.height - 2 * AppTheme.spacing20, 620)
+        width: Math.min(root.width - 2 * AppTheme.spacing20,
+                        Math.max(760, Math.min(1280, Math.round(root.width * 0.72))))
+        height: Math.min(root.height - 2 * AppTheme.spacing20,
+                         Math.max(620, Math.min(1000, Math.round(root.height * 0.84))))
         radius: AppTheme.radiusSheet
         color: AppTheme.surface
         border.width: 1
@@ -392,6 +488,7 @@ Item {
             Item {
                 width: parent.width
                 height: 20
+                visible: !root.adding && !root.editing
 
                 readonly property real lineWidth: Math.max(
                     AppTheme.spacing12,
@@ -445,6 +542,7 @@ Item {
             Item {
                 width: 1
                 height: AppTheme.spacing8
+                visible: !root.adding && !root.editing
             }
 
             Text {
@@ -547,7 +645,10 @@ Item {
                             Keys.onEscapePressed: root.back()
                             Keys.onPressed: (event) => {
                                 if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                                    root.next()
+                                    if (root.editing)
+                                        root.save()
+                                    else
+                                        root.next()
                                     event.accepted = true
                                 }
                             }
@@ -957,6 +1058,7 @@ Item {
                                 anchors.rightMargin: AppTheme.spacing4
                                 anchors.verticalCenter: parent.verticalCenter
                                 compact: true
+                                visible: !root.editing || root.picks.length > 2
                                 iconSource: Icons.close
                                 accessibleName: qsTr("Remove %1").arg(_orderRow.modelData.title)
 
@@ -986,6 +1088,7 @@ Item {
                         }
 
                         AppButton {
+                            visible: !root.editing
                             size: AppButton.Medium
                             variant: AppButton.Outlined
                             text: qsTr("+ Add more films")
@@ -1059,7 +1162,7 @@ Item {
                     id: _searchBox
 
                     anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - _kinds.width - parent.spacing
+                    width: parent.width - (_kinds.visible ? _kinds.width + parent.spacing : 0)
                     height: AppTheme.controlHeightSmall + 4
                     radius: AppTheme.radiusPill
                     color: AppTheme.surfaceVariant
@@ -1117,6 +1220,7 @@ Item {
                     id: _kinds
 
                     anchors.verticalCenter: parent.verticalCenter
+                    visible: !root.adding
                     spacing: AppTheme.spacing6
 
                     Repeater {
@@ -1164,6 +1268,7 @@ Item {
                     id: _cell
 
                     required property var mediaId
+                    required property var tmdbId
                     required property string title
                     required property string kind
                     required property string posterPath
@@ -1172,6 +1277,7 @@ Item {
                     required property int artworkStamp
 
                     readonly property int pickedAt: root.pickIndex(_cell.mediaId)
+                    readonly property bool locked: root.isLocked(_cell.tmdbId)
 
                     width: _picker.cellWidth
                     height: _picker.cellHeight
@@ -1179,6 +1285,7 @@ Item {
                     Column {
                         width: parent.width - AppTheme.spacing10
                         spacing: AppTheme.spacing4
+                        opacity: _cell.locked ? 0.4 : 1
 
                         Item {
                             width: parent.width
@@ -1207,10 +1314,20 @@ Item {
                                 width: 22
                                 height: 22
                                 radius: 11
-                                color: _cell.pickedAt >= 0 ? AppTheme.textPrimary
-                                                           : Qt.rgba(0, 0, 0, 0.45)
-                                border.width: _cell.pickedAt >= 0 ? 0 : 2
+                                color: _cell.pickedAt >= 0 || _cell.locked ? AppTheme.textPrimary
+                                                                           : Qt.rgba(0, 0, 0, 0.45)
+                                border.width: _cell.pickedAt >= 0 || _cell.locked ? 0 : 2
                                 border.color: Qt.rgba(1, 1, 1, 0.8)
+
+                                ThemedIcon {
+                                    anchors.centerIn: parent
+                                    width: 12
+                                    height: 12
+                                    visible: _cell.locked
+                                    source: Icons.check
+                                    tintColor: AppTheme.background
+                                    showPlaceholder: false
+                                }
 
                                 Text {
                                     anchors.centerIn: parent
@@ -1245,9 +1362,11 @@ Item {
 
                             MouseArea {
                                 anchors.fill: parent
+                                enabled: !_cell.locked
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: root.togglePick({
                                     "mediaId": _cell.mediaId,
+                                    "tmdbId": _cell.tmdbId,
                                     "title": _cell.title,
                                     "kind": _cell.kind,
                                     "posterPath": _cell.posterPath,
@@ -1268,6 +1387,8 @@ Item {
                         Text {
                             width: parent.width
                             text: {
+                                if (_cell.locked)
+                                    return qsTr("In collection")
                                 const bits = []
                                 if (_cell.year > 0)
                                     bits.push(String(_cell.year))
@@ -1382,7 +1503,7 @@ Item {
                 text: {
                     if (root.step === 2) {
                         if (!root.canLeavePickStep)
-                            return qsTr("Pick at least 2")
+                            return root.adding ? qsTr("Pick at least 1") : qsTr("Pick at least 2")
                         const bits = [qsTr("%1 films").arg(root.picks.length)]
                         const runtime = Format.runtime(root.pickedRuntime)
                         if (runtime.length > 0)
@@ -1395,7 +1516,7 @@ Item {
                         return bits.join("  ·  ")
                     }
                     if (root.step === 3)
-                        return qsTr("Order can be changed later")
+                        return root.editing ? "" : qsTr("Order can be changed later")
                     if (root.step === 4)
                         return ""
                     return root.canLeaveNameStep ? "" : qsTr("Name required")
@@ -1413,7 +1534,7 @@ Item {
 
                 AppButton {
                     text: {
-                        if (root.step === 1)
+                        if (root.step === 1 || root.editing || root.adding)
                             return qsTr("Cancel")
                         if (root.step === 4)
                             return qsTr("Create another")
@@ -1432,6 +1553,11 @@ Item {
 
                 AppButton {
                     text: {
+                        if (root.editing)
+                            return qsTr("Save changes")
+                        if (root.adding)
+                            return root.picks.length > 1 ? qsTr("Add %1 movies").arg(root.picks.length)
+                                                         : qsTr("Add movie")
                         if (root.step === 1)
                             return qsTr("Next: pick films")
                         if (root.step === 2)
@@ -1443,6 +1569,8 @@ Item {
                     variant: AppButton.Filled
                     size: AppButton.Medium
                     enabled: {
+                        if (root.editing || root.adding)
+                            return root.canSave
                         if (root.step === 1)
                             return root.canLeaveNameStep
                         if (root.step === 2)
@@ -1451,7 +1579,9 @@ Item {
                     }
 
                     onClicked: {
-                        if (root.step === 3) {
+                        if (root.editing || root.adding) {
+                            root.save()
+                        } else if (root.step === 3) {
                             root.create()
                         } else if (root.step === 4) {
                             const id = root.createdId

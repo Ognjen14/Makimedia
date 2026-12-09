@@ -235,6 +235,7 @@ struct LinkedFile
 {
     FileMediaLink link;
     QString fileHandle;
+    QString displayName;
 };
 
 struct MatchOverride
@@ -292,6 +293,10 @@ public:
     FileMediaLink linkForFile(qint64 fileId) const;
     bool unlinkFile(qint64 fileId);
     QList<LinkedFile> unpinnedLinks() const;
+    QList<LinkedFile> unslottedFiles(qint64 mediaId) const;
+    QStringList unslottedEpisodeHandles() const;
+    int dropBareEpisodes(qint64 mediaId = 0);
+    bool reslotEpisodeFile(qint64 fileId, const QString &fileHandle, int season, int episode);
     bool detachUnlinkedEpisodes();
 
     bool upsertEpisode(const EpisodeRecord &record, qint64 fileId);
@@ -337,6 +342,9 @@ public:
     QHash<qint64, qint64> collectionsByOwnedFilm() const;
     QList<CollectionRecord> ownedCollections() const;
     qint64 createCustomCollection(const CustomCollectionRecord &collection);
+    bool updateCustomCollection(const CustomCollectionRecord &collection);
+    bool addToCustomCollection(qint64 collectionId, qint64 mediaId);
+    bool removeFromCustomCollection(qint64 collectionId, qint64 mediaId);
     bool hideCollection(qint64 collectionId, const QString &name);
     bool restoreCollection(qint64 collectionId);
     QList<HiddenCollectionRecord> hiddenCollections() const;

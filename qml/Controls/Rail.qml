@@ -11,6 +11,20 @@ ListView {
     signal rightEdgeReached()
     signal activated(int index)
 
+    function focusCurrent() {
+        if (root.activeFocus && root.currentItem && !root.currentItem.activeFocus)
+            root.currentItem.forceActiveFocus(Qt.TabFocusReason)
+    }
+
+    onActiveFocusChanged: {
+        if (root.activeFocus)
+            Qt.callLater(root.focusCurrent)
+    }
+    onCurrentItemChanged: {
+        if (root.activeFocus)
+            Qt.callLater(root.focusCurrent)
+    }
+
     function step(delta) {
         const next = root.currentIndex + delta
         if (next < 0) {
@@ -46,9 +60,11 @@ ListView {
     Keys.onRightPressed: root.step(1)
     Keys.onPressed: (event) => {
         if (AppTheme.isActivateKey(event.key)) {
+            event.accepted = true
+            if (event.isAutoRepeat)
+                return
             if (root.currentIndex >= 0)
                 root.activated(root.currentIndex)
-            event.accepted = true
         }
     }
 }

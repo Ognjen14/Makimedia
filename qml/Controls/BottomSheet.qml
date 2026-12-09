@@ -238,10 +238,11 @@ Item {
 
         interval: 180
         onTriggered: {
-            if (root.focusBefore && root.focusBefore.visible
-                    && root.focusBefore.enabled) {
-                root.focusBefore.forceActiveFocus(Qt.TabFocusReason)
-            }
+            let target = root.focusBefore
+            while (target && target.pooled === true)
+                target = target.parent
+            if (target && target.visible && target.enabled)
+                target.forceActiveFocus(Qt.TabFocusReason)
             root.focusBefore = null
         }
     }

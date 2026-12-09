@@ -16,6 +16,7 @@ Item {
     signal showRequested(var mediaId)
     signal drawerRequested()
     signal fixMatchRequested(string handle)
+    signal collectionRequested(var collectionId)
 
     property var metadata: ({})
     readonly property bool isEpisode: metadata.isEpisode === true
@@ -70,6 +71,7 @@ Item {
             onPlayFromStartRequested: (handle) => root.playFromStartRequested(handle)
             onDrawerRequested: root.drawerRequested()
             onFixMatchRequested: (handle) => root.fixMatchRequested(handle)
+            onCollectionRequested: (collectionId) => root.collectionRequested(collectionId)
         }
     }
 

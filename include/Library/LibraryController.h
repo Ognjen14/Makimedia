@@ -116,6 +116,7 @@ class LibraryController : public QObject
     Q_PROPERTY(QVariantList discardedShows READ discardedShows NOTIFY discardedShowsChanged FINAL)
     Q_PROPERTY(bool isRemote READ isRemote NOTIFY remoteChanged FINAL)
     Q_PROPERTY(ShowEpisodeModel *showEpisodes READ showEpisodes CONSTANT FINAL)
+    Q_PROPERTY(int frameRevision READ frameRevision NOTIFY frameRevisionChanged FINAL)
     Q_PROPERTY(QString browsePath READ browsePath NOTIFY browseChanged FINAL)
     Q_PROPERTY(QString browseName READ browseName NOTIFY browseChanged FINAL)
     Q_PROPERTY(bool canBrowseUp READ canBrowseUp NOTIFY browseChanged FINAL)
@@ -230,6 +231,12 @@ public:
                                         const QString &description,
                                         const QString &coverMode,
                                         const QVariantList &mediaIds);
+    Q_INVOKABLE bool updateCollection(qint64 collectionId,
+                                      const QString &name,
+                                      const QString &description,
+                                      const QString &coverMode,
+                                      const QVariantList &mediaIds);
+    Q_INVOKABLE QVariantMap customCollectionDraft(qint64 collectionId) const;
     Q_INVOKABLE QVariantMap collectionOfMedia(qint64 mediaId) const;
     Q_INVOKABLE void hideCollection(qint64 collectionId, const QString &name);
     Q_INVOKABLE void restoreCollection(qint64 collectionId);
@@ -242,6 +249,7 @@ public:
     Q_INVOKABLE void addFilmToCollection(qint64 collectionId,
                                          qint64 tmdbId,
                                          const QString &title);
+    Q_INVOKABLE void addFilmsToCollection(qint64 collectionId, const QVariantList &films);
     QVariantList hiddenCollections() const;
     QVariantList hiddenCollectionFilms() const;
     int collectionFilter() const;
@@ -362,6 +370,10 @@ public:
     Q_INVOKABLE QVariantMap parsedNameFor(const QString &fileHandle) const;
 
     Q_INVOKABLE void clearThumbnailCache();
+    Q_INVOKABLE QString episodeFrame(const QString &handle) const;
+    Q_INVOKABLE qint64 mediaIdOfFile(const QString &handle) const;
+    Q_INVOKABLE void wantEpisodeFrame(const QString &handle);
+    int frameRevision() const;
 
     void setThumbnailsDeferred(bool deferred);
 
@@ -392,6 +404,7 @@ signals:
     void hiddenCollectionsChanged();
     void discardedShowsChanged();
     void remoteChanged();
+    void frameRevisionChanged();
     void folderAdded(const QString &displayName);
     void storageVolumeOffered(const QString &handle, const QString &displayName);
     void subtitleAttached(const QString &fileHandle, const QString &displayName);
@@ -421,6 +434,8 @@ private:
     void finishScanState();
     void finishScanQueue();
     void settleMovedFiles();
+    QList<qint64> slotEpisodesByName(const QList<LibraryFile> &files);
+    void slotStrayEpisodes();
     void mergeScannedFiles(const QList<LibraryFile> &files);
     void probeFiles(const QStringList &handles, const QList<qint64> &folderIds);
     void placeFiles(const QList<LibraryFile> &files);
@@ -487,6 +502,8 @@ private:
     QStringList m_thumbnailWantOrder;
     QSet<QString> m_thumbnailsToUnwant;
     bool m_thumbnailFlushScheduled = false;
+    QStringList m_pickedFrames;
+    int m_frameRevision = 0;
     ProbeService *m_probes = nullptr;
     QStringList m_reportedUnavailable;
     QSettings m_settings;

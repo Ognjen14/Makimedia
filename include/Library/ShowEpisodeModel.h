@@ -10,6 +10,8 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <functional>
+
 class ShowEpisodeModel : public QAbstractListModel
 {
     Q_OBJECT
@@ -25,6 +27,7 @@ class ShowEpisodeModel : public QAbstractListModel
     Q_PROPERTY(QVariantMap nextUp READ nextUp NOTIFY nextUpChanged FINAL)
     Q_PROPERTY(bool seasonWatched READ seasonWatched NOTIFY seasonStateChanged FINAL)
     Q_PROPERTY(bool seasonHasFiles READ seasonHasFiles NOTIFY seasonStateChanged FINAL)
+    Q_PROPERTY(int filesRevision READ filesRevision NOTIFY filesChanged FINAL)
 
 public:
     enum Roles {
@@ -44,7 +47,8 @@ public:
         DurationSecondsRole,
         ProgressRole,
         ResumeSecondsRole,
-        ArtworkStampRole
+        ArtworkStampRole,
+        FrameRole
     };
 
     explicit ShowEpisodeModel(const MediaRepository &media, QObject *parent = nullptr);
@@ -65,6 +69,7 @@ public:
     QVariantMap nextUp() const;
     bool seasonWatched() const;
     bool seasonHasFiles() const;
+    int filesRevision() const;
 
     Q_INVOKABLE QVariantMap get(int row) const;
     Q_INVOKABLE QStringList fileHandles() const;
@@ -73,10 +78,16 @@ public:
     Q_INVOKABLE int episodeCountFor(int season) const;
 
     static QVariantMap toMap(const EpisodeRecord &episode);
+    static const EpisodeRecord *rewatchPick(const QList<EpisodeRecord> &episodes);
 
     void reload();
     bool concerns(const QList<qint64> &mediaIds, const QList<qint64> &fileIds) const;
     void touchArtwork(const QStringList &paths, bool everything);
+
+    void setFrameLookup(std::function<QString(const QString &)> lookup);
+    QString handleAt(int row) const;
+    bool wantsFrameAt(int row) const;
+    void onThumbnailReady(const QString &handle);
 
 signals:
     void countChanged();
@@ -87,6 +98,7 @@ signals:
     void seasonArtworkChanged();
     void nextUpChanged();
     void seasonStateChanged();
+    void filesChanged();
 
 private:
     void applySeason();
@@ -94,6 +106,7 @@ private:
     void updateSeasonArtwork();
 
     const MediaRepository &m_media;
+    std::function<QString(const QString &)> m_frameFor;
     qint64 m_mediaId = 0;
     int m_season = 0;
 
@@ -102,6 +115,8 @@ private:
     qint64 m_rowsMediaId = 0;
     int m_rowsSeason = -1;
     QSet<qint64> m_fileIds;
+    QList<LinkedFile> m_unslotted;
+    int m_filesRevision = 0;
 
     QVariantList m_seasons;
     QHash<int, QString> m_seasonPosters;

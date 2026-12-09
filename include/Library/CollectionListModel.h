@@ -20,6 +20,7 @@ public:
         PosterRole,
         BackdropRole,
         BehindPostersRole,
+        MosaicPostersRole,
         TotalRole,
         OwnedRole,
         MissingRole,

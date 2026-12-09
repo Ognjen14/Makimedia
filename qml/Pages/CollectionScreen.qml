@@ -12,10 +12,13 @@ Item {
     id: root
 
     property var collectionId: 0
+    property bool canEdit: true
 
     signal backRequested()
     signal playRequested(string handle)
     signal detailsRequested(string handle)
+    signal editRequested(var collectionId, int step)
+    signal addMovieRequested(var collectionId, string name, var tmdbIds)
 
     readonly property bool acceptsFocus: true
 
@@ -49,6 +52,7 @@ Item {
 
     readonly property var page: Library.collectionPage
     readonly property var info: page.info
+    readonly property bool isCustom: (root.info.tag || "") === "custom"
     readonly property bool wide: width >= 720
     readonly property real gutter: wide ? S.AppTheme.spacing24 : S.AppTheme.spacing16
     readonly property int heroHeight: wide ? Math.max(420, Math.min(560, Math.round(height * 0.62)))
@@ -85,7 +89,10 @@ Item {
         return count === 1 ? qsTr("1 FILM") : qsTr("%1 FILMS").arg(count)
     }
 
-    onCollectionIdChanged: page.collectionId = root.collectionId
+    onCollectionIdChanged: {
+        page.collectionId = root.collectionId
+        _editMenu.close()
+    }
     Component.onCompleted: {
         page.collectionId = root.collectionId
         Metadata.ensureCollectionFilms()
@@ -287,21 +294,99 @@ Item {
                             }
 
                             Ctrl.AppButton {
-                                id: _addFilm
+                                id: _editCollection
 
-                                visible: !System.isTelevision
-                                         && (root.info.tag || "") !== "custom"
-                                         && !Streaming.connected
+                                visible: root.isCustom && root.canEdit
+                                         && !System.isTelevision && !Streaming.connected
                                 variant: Ctrl.AppButton.Outlined
-                                iconSource: S.Icons.plus
-                                text: qsTr("Add a film")
+                                iconSource: S.Icons.edit
+                                text: qsTr("Edit")
 
                                 onClicked: {
-                                    Library.pickerKind = 1
-                                    Library.pickerQuery = ""
-                                    _pickerSearch.text = ""
-                                    _addFilmSheet.open()
+                                    if (_editMenu.opened)
+                                        _editMenu.close()
+                                    else
+                                        _editMenu.open()
                                 }
+
+                                Popup {
+                                    id: _editMenu
+
+                                    y: _editCollection.height + S.AppTheme.spacing6
+                                    padding: S.AppTheme.spacing8
+                                    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+
+                                    enter: Transition {
+                                        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 120 }
+                                        NumberAnimation { property: "scale"; from: 0.96; to: 1; duration: 140; easing.type: Easing.OutCubic }
+                                    }
+                                    exit: Transition {
+                                        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 100 }
+                                    }
+
+                                    background: Rectangle {
+                                        radius: S.AppTheme.radiusMedium
+                                        color: S.AppTheme.surfaceRaised
+                                        border.width: 1
+                                        border.color: S.AppTheme.outline
+                                    }
+
+                                    contentItem: Column {
+                                        id: _editChoices
+
+                                        spacing: S.AppTheme.spacing8
+
+                                        readonly property real buttonWidth: {
+                                            let widest = 0
+                                            for (let i = 0; i < _editRepeater.count; ++i) {
+                                                const item = _editRepeater.itemAt(i)
+                                                if (item)
+                                                    widest = Math.max(widest, item.implicitWidth)
+                                            }
+                                            return widest
+                                        }
+
+                                        Repeater {
+                                            id: _editRepeater
+
+                                            model: [{ step: 1, label: qsTr("Name & cover"),
+                                                      icon: S.Icons.cover },
+                                                    { step: 2, label: qsTr("Add or remove films"),
+                                                      icon: S.Icons.filmsEdit },
+                                                    { step: 3, label: qsTr("Edit order"),
+                                                      icon: S.Icons.reorder }]
+
+                                            delegate: Ctrl.AppButton {
+                                                required property var modelData
+
+                                                width: _editChoices.buttonWidth
+                                                variant: Ctrl.AppButton.Outlined
+                                                iconSource: modelData.icon
+                                                text: modelData.label
+
+                                                onClicked: {
+                                                    _editMenu.close()
+                                                    root.editRequested(root.collectionId,
+                                                                       modelData.step)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Ctrl.AppButton {
+                                id: _addMovie
+
+                                visible: !root.isCustom
+                                         && !System.isTelevision && !Streaming.connected
+                                variant: Ctrl.AppButton.Outlined
+                                iconSource: S.Icons.plus
+                                text: qsTr("Add a movie")
+
+                                onClicked: root.addMovieRequested(root.collectionId,
+                                                                  root.info.name || "",
+                                                                  root.info.tmdbIds || [])
                             }
                         }
                     }
@@ -797,7 +882,7 @@ Item {
 
                                     anchors.verticalCenter: parent.verticalCenter
                                     visible: !System.isTelevision && !Streaming.connected
-                                             && (!_row.owned || _row.added)
+                                             && !root.isCustom && (!_row.owned || _row.added)
                                     iconOnly: true
                                     size: Ctrl.AppButton.Medium
                                     variant: Ctrl.AppButton.Outlined
@@ -829,77 +914,5 @@ Item {
         scrim: true
         accessibleName: qsTr("Back")
         onClicked: root.backRequested()
-    }
-
-    Ctrl.BottomSheet {
-        id: _addFilmSheet
-
-        z: 60
-        title: qsTr("Add a film to %1").arg(root.info.name || qsTr("this collection"))
-
-        onClosed: Library.pickerQuery = ""
-
-        pinned: [
-            Ctrl.SearchBar {
-                id: _pickerSearch
-
-                width: parent ? parent.width : 0
-                placeholder: qsTr("Film in your library")
-                onTextChanged: Library.pickerQuery = text
-            }
-        ]
-
-        Column {
-            width: parent.width
-            spacing: 0
-
-            ListView {
-                id: _pickList
-
-                width: parent.width
-                height: Math.min(420, count * S.AppTheme.touchTargetMinimum)
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                reuseItems: true
-
-                model: _addFilmSheet.opened ? Library.pickerTitles : null
-
-                ScrollBar.vertical: Ctrl.AppScrollBar {}
-
-                delegate: Item {
-                    id: _pick
-
-                    required property var tmdbId
-                    required property string title
-                    required property int year
-                    required property string posterPath
-                    required property int artworkStamp
-
-                    width: _pickList.width
-                    height: _pickRow.height
-
-                    Ctrl.ListRow {
-                        id: _pickRow
-
-                        width: parent.width
-                        leading: Ctrl.ListRow.Thumbnail
-                        thumbnailSource: {
-                            void _pick.artworkStamp
-                            return Metadata.posterUrl(_pick.posterPath, 154)
-                        }
-                        iconSource: S.Icons.movies
-                        title: _pick.title
-                        subtitle: _pick.year > 0 ? String(_pick.year) : ""
-                        trailingText: qsTr("Add")
-
-                        onClicked: {
-                            Library.addFilmToCollection(root.collectionId, _pick.tmdbId,
-                                                        _pick.title)
-                            _addFilmSheet.close()
-                        }
-                    }
-                }
-            }
-        }
     }
 }

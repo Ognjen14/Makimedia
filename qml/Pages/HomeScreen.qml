@@ -528,6 +528,8 @@ Item {
                             if (still.length > 0)
                                 return { url: still, portrait: false }
                         }
+                        if (episode > 0 && thumbnail.length > 0)
+                            return { url: thumbnail, portrait: false }
                         if (backdropPath.length > 0) {
                             const back = Metadata.backdropUrl(backdropPath, 342)
                             if (back.length > 0)

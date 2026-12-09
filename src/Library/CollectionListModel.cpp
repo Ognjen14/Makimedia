@@ -31,6 +31,9 @@ int CollectionListModel::stampFor(const CollectionShelf::Summary &item) const
     for (const QString &path : item.behindPosters) {
         stamp += m_artworkStamps.value(path);
     }
+    for (const QString &path : item.mosaicPosters) {
+        stamp += m_artworkStamps.value(path);
+    }
     return stamp;
 }
 
@@ -53,6 +56,8 @@ QVariant CollectionListModel::data(const QModelIndex &index, int role) const
         return item.backdropPath;
     case BehindPostersRole:
         return item.behindPosters;
+    case MosaicPostersRole:
+        return item.mosaicPosters;
     case TotalRole:
         return item.total;
     case OwnedRole:
@@ -97,6 +102,7 @@ QHash<int, QByteArray> CollectionListModel::roleNames() const
         {PosterRole, "posterPath"},
         {BackdropRole, "backdropPath"},
         {BehindPostersRole, "behindPosters"},
+        {MosaicPostersRole, "mosaicPosters"},
         {TotalRole, "totalCount"},
         {OwnedRole, "ownedCount"},
         {MissingRole, "missingCount"},
@@ -134,6 +140,9 @@ void CollectionListModel::touchArtwork(const QStringList &paths, bool everything
         const CollectionShelf::Summary &item = m_items.at(row);
         bool touched = landed.contains(item.posterPath);
         for (const QString &path : item.behindPosters) {
+            touched = touched || landed.contains(path);
+        }
+        for (const QString &path : item.mosaicPosters) {
             touched = touched || landed.contains(path);
         }
         if (touched) {

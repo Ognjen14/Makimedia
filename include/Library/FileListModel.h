@@ -64,6 +64,7 @@ public:
     LibraryFile fileWithHandle(const QString &handle) const;
 
     void setThumbnailService(ThumbnailService *service);
+    void setEpisodeFrames(bool wanted);
     void onThumbnailReady(const QString &handle);
     void touchArtwork(const QStringList &paths, bool everything);
     QString handleAt(int row) const;
@@ -74,6 +75,7 @@ signals:
 
 private:
     void reindex(int first, int last);
+    bool wantsFrame(const LibraryFile &file) const;
 
     QString titleTextFor(const LibraryFile &file) const;
 
@@ -83,4 +85,5 @@ private:
     QHash<QString, int> m_artworkStamps;
     int m_artworkEverything = 0;
     ThumbnailService *m_thumbnails = nullptr;
+    bool m_episodeFrames = false;
 };

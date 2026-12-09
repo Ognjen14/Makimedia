@@ -24,6 +24,7 @@ QtObject {
     readonly property url moreVertical: "qrc:/assets/icons/more-vertical.svg"
     readonly property url chevronRight: "qrc:/assets/icons/chevron-right.svg"
     readonly property url play: "qrc:/assets/icons/play.svg"
+    readonly property url replay: "qrc:/assets/icons/replay.svg"
     readonly property url check: "qrc:/assets/icons/check.svg"
     readonly property url spinner: "qrc:/assets/icons/spinner.svg"
     readonly property url lock: "qrc:/assets/icons/lock.svg"
@@ -46,6 +47,10 @@ QtObject {
     readonly property url tray: "qrc:/assets/icons/tray.svg"
     readonly property url appearance: "qrc:/assets/icons/appearance.svg"
     readonly property url plus: "qrc:/assets/icons/plus.svg"
+    readonly property url edit: "qrc:/assets/icons/edit.svg"
+    readonly property url cover: "qrc:/assets/icons/cover.svg"
+    readonly property url filmsEdit: "qrc:/assets/icons/films-edit.svg"
+    readonly property url reorder: "qrc:/assets/icons/reorder.svg"
     readonly property url volume: "qrc:/assets/icons/volume.svg"
     readonly property url volumeOff: "qrc:/assets/icons/volume-off.svg"
 

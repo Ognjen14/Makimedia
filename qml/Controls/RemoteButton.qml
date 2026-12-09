@@ -7,8 +7,24 @@ AbstractButton {
 
     property bool holdable: false
     property bool _holdFired: false
+    property bool pooled: false
 
     signal held()
+
+    function leavePool() {
+        root.pooled = false
+    }
+
+    function enterPool() {
+        _hold.stop()
+        root.pooled = true
+        root.focus = false
+    }
+
+    ListView.onPooled: root.enterPool()
+    ListView.onReused: root.leavePool()
+    GridView.onPooled: root.enterPool()
+    GridView.onReused: root.leavePool()
 
     hoverEnabled: true
     focusPolicy: AppTheme.remoteNavigation ? Qt.StrongFocus : Qt.NoFocus

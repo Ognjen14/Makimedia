@@ -260,6 +260,18 @@ QList<Summary> build(const QList<CollectionRecord> &collections,
         summary.name = made.name;
         if (made.coverMode == QLatin1String("poster") && !owned.first()->posterPath.isEmpty()) {
             summary.posterPath = owned.first()->posterPath;
+        } else if (made.coverMode != QLatin1String("poster")) {
+            for (const MediaRecord *film : std::as_const(owned)) {
+                if (!film->posterPath.isEmpty()) {
+                    summary.mosaicPosters.append(film->posterPath);
+                }
+                if (summary.mosaicPosters.size() == 4) {
+                    break;
+                }
+            }
+            if (summary.mosaicPosters.size() < 2) {
+                summary.mosaicPosters.clear();
+            }
         }
         fill(summary, owned, {}, today, true, lastPlayed);
         result.append(summary);

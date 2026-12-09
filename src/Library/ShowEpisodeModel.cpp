@@ -20,6 +20,11 @@ double progressOf(const EpisodeRecord &episode)
     return duration > 0 ? qBound(0.0, episode.positionSeconds / duration, 1.0) : 0.0;
 }
 
+bool wantsFrame(const EpisodeRecord &episode)
+{
+    return episode.hasFile() && !episode.missing && episode.stillPath.isEmpty();
+}
+
 double resumeOf(const EpisodeRecord &episode)
 {
     return PlaybackStateRepository::resumeSeconds(episode.positionSeconds,
@@ -86,6 +91,9 @@ QVariant ShowEpisodeModel::data(const QModelIndex &index, int role) const
         return resumeOf(episode);
     case ArtworkStampRole:
         return m_artworkEverything + m_artworkStamps.value(episode.stillPath);
+    case FrameRole:
+        return m_frameFor && wantsFrame(episode) ? m_frameFor(episode.fileHandle)
+                                                 : QString();
     default:
         return QVariant();
     }
@@ -138,8 +146,40 @@ QHash<int, QByteArray> ShowEpisodeModel::roleNames() const
         {DurationSecondsRole, "durationSeconds"},
         {ProgressRole, "progress"},
         {ResumeSecondsRole, "resumeSeconds"},
-        {ArtworkStampRole, "artworkStamp"}
+        {ArtworkStampRole, "artworkStamp"},
+        {FrameRole, "frame"}
     };
+}
+
+void ShowEpisodeModel::setFrameLookup(std::function<QString(const QString &)> lookup)
+{
+    m_frameFor = std::move(lookup);
+}
+
+QString ShowEpisodeModel::handleAt(int row) const
+{
+    if (row < 0 || row >= m_rows.size()) {
+        return QString();
+    }
+    return m_rows.at(row).fileHandle;
+}
+
+bool ShowEpisodeModel::wantsFrameAt(int row) const
+{
+    if (row < 0 || row >= m_rows.size()) {
+        return false;
+    }
+    return wantsFrame(m_rows.at(row));
+}
+
+void ShowEpisodeModel::onThumbnailReady(const QString &handle)
+{
+    for (int row = 0; row < m_rows.size(); ++row) {
+        if (m_rows.at(row).fileHandle == handle) {
+            const QModelIndex changed = index(row, 0);
+            emit dataChanged(changed, changed, {FrameRole});
+        }
+    }
 }
 
 qint64 ShowEpisodeModel::mediaId() const
@@ -261,6 +301,9 @@ QStringList ShowEpisodeModel::fileHandles() const
             handles.append(episode.fileHandle);
         }
     }
+    for (const LinkedFile &file : m_unslotted) {
+        handles.append(file.fileHandle);
+    }
     return handles;
 }
 
@@ -272,7 +315,15 @@ QStringList ShowEpisodeModel::fileNames() const
             names.append(episode.fileName);
         }
     }
+    for (const LinkedFile &file : m_unslotted) {
+        names.append(file.displayName);
+    }
     return names;
+}
+
+int ShowEpisodeModel::filesRevision() const
+{
+    return m_filesRevision;
 }
 
 QStringList ShowEpisodeModel::seasonFileHandles() const
@@ -295,6 +346,44 @@ int ShowEpisodeModel::episodeCountFor(int season) const
         }
     }
     return count;
+}
+
+const EpisodeRecord *ShowEpisodeModel::rewatchPick(const QList<EpisodeRecord> &episodes)
+{
+    QList<const EpisodeRecord *> order;
+    for (const EpisodeRecord &episode : episodes) {
+        if (episode.hasFile() && !episode.missing && episode.season != 0) {
+            order.append(&episode);
+        }
+    }
+    if (order.isEmpty()) {
+        for (const EpisodeRecord &episode : episodes) {
+            if (episode.hasFile() && !episode.missing) {
+                order.append(&episode);
+            }
+        }
+    }
+    if (order.isEmpty()) {
+        return nullptr;
+    }
+
+    qsizetype last = -1;
+    for (qsizetype i = 0; i < order.size(); ++i) {
+        if (order.at(i)->lastPlayed > 0
+            && (last < 0 || order.at(i)->lastPlayed > order.at(last)->lastPlayed)) {
+            last = i;
+        }
+    }
+    if (last < 0) {
+        return order.first();
+    }
+
+    const EpisodeRecord *recent = order.at(last);
+    if (!PlaybackStateRepository::isFinished(recent->positionSeconds,
+                                             recent->durationSeconds)) {
+        return recent;
+    }
+    return order.at((last + 1) % order.size());
 }
 
 QVariantMap ShowEpisodeModel::toMap(const EpisodeRecord &episode)
@@ -335,6 +424,7 @@ void ShowEpisodeModel::reload()
 
     m_all = episodes;
     m_fileIds.clear();
+    m_unslotted = media.isValid() ? m_media.unslottedFiles(m_mediaId) : QList<LinkedFile>();
 
     QList<int> numbers;
     int onDisk = 0;
@@ -347,6 +437,12 @@ void ShowEpisodeModel::reload()
             numbers.append(episode.season);
         }
     }
+    for (const LinkedFile &file : std::as_const(m_unslotted)) {
+        m_fileIds.insert(file.link.fileId);
+        ++onDisk;
+    }
+    ++m_filesRevision;
+    emit filesChanged();
     std::sort(numbers.begin(), numbers.end());
     if (numbers.size() > 1 && numbers.first() == 0) {
         numbers.append(numbers.takeFirst());
@@ -432,7 +528,26 @@ void ShowEpisodeModel::reload()
         }
     }
 
-    const QVariantMap next = chosen ? toMap(*chosen) : QVariantMap();
+    bool rewatch = false;
+    if (!chosen) {
+        chosen = rewatchPick(m_all);
+        rewatch = chosen != nullptr;
+    }
+
+    bool fresh = true;
+    for (const EpisodeRecord &episode : std::as_const(m_all)) {
+        if (episode.watched || episode.positionSeconds > 0.0) {
+            fresh = false;
+            break;
+        }
+    }
+
+    QVariantMap next;
+    if (chosen) {
+        next = toMap(*chosen);
+        next.insert(QStringLiteral("rewatch"), rewatch);
+        next.insert(QStringLiteral("fresh"), fresh);
+    }
     if (next != m_nextUp) {
         m_nextUp = next;
         emit nextUpChanged();

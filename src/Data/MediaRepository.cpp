@@ -813,6 +813,174 @@ QList<LinkedFile> MediaRepository::unpinnedLinks() const
     return result;
 }
 
+QList<LinkedFile> MediaRepository::unslottedFiles(qint64 mediaId) const
+{
+    QList<LinkedFile> files;
+
+    QSqlQuery query(m_database.handle());
+    query.prepare(QStringLiteral(
+        "SELECT fm.file_id, f.handle, f.display_name FROM file_media fm"
+        " JOIN files f ON f.id = fm.file_id"
+        " WHERE fm.media_id = :media AND f.missing = 0"
+        "   AND NOT EXISTS (SELECT 1 FROM episodes e WHERE e.file_id = fm.file_id)"
+        " ORDER BY f.name_key"));
+    query.bindValue(QStringLiteral(":media"), mediaId);
+
+    if (!query.exec()) {
+        MM_LOG_E() << "could not list the files of" << mediaId << "that hold no episode"
+                   << query.lastError().text();
+        return files;
+    }
+
+    while (query.next()) {
+        LinkedFile file;
+        file.link.fileId = query.value(0).toLongLong();
+        file.link.mediaId = mediaId;
+        file.fileHandle = query.value(1).toString();
+        file.displayName = query.value(2).toString();
+        files.append(file);
+    }
+    return files;
+}
+
+int MediaRepository::dropBareEpisodes(qint64 mediaId)
+{
+    QSqlQuery query(m_database.handle());
+    query.prepare(QStringLiteral(
+        "DELETE FROM episodes"
+        " WHERE file_id IS NULL"
+        "   AND (:media <= 0 OR media_id = :media)"
+        "   AND COALESCE(title, '') = '' AND COALESCE(overview, '') = ''"
+        "   AND COALESCE(still_path, '') = '' AND COALESCE(air_date, '') = ''"));
+    query.bindValue(QStringLiteral(":media"), mediaId);
+
+    if (!query.exec()) {
+        MM_LOG_E() << "could not drop episodes TMDB never described"
+                   << query.lastError().text();
+        return 0;
+    }
+    const int dropped = query.numRowsAffected();
+    if (dropped > 0) {
+        MM_LOG_I() << "dropped" << dropped
+                   << "empty episodes no file holds and TMDB never described";
+    }
+    return dropped;
+}
+
+QStringList MediaRepository::unslottedEpisodeHandles() const
+{
+    QStringList handles;
+
+    QSqlQuery query(m_database.handle());
+    if (!query.exec(QStringLiteral(
+            "SELECT f.handle FROM file_media fm"
+            " JOIN files f ON f.id = fm.file_id"
+            " JOIN media m ON m.id = fm.media_id"
+            " WHERE m.kind = 'tv' AND fm.suggested = 0 AND f.missing = 0"
+            "   AND NOT EXISTS (SELECT 1 FROM episodes e WHERE e.file_id = fm.file_id)"))) {
+        MM_LOG_E() << "could not list show files that hold no episode"
+                   << query.lastError().text();
+        return handles;
+    }
+
+    while (query.next()) {
+        handles.append(query.value(0).toString());
+    }
+    return handles;
+}
+
+bool MediaRepository::reslotEpisodeFile(qint64 fileId, const QString &fileHandle,
+                                        int season, int episode)
+{
+    if (fileId <= 0 || season < 0 || episode <= 0) {
+        return false;
+    }
+
+    const FileMediaLink link = linkForFile(fileId);
+    if (!link.isValid() || link.suggested) {
+        return false;
+    }
+    const MediaRecord media = mediaById(link.mediaId);
+    if (!media.isValid() || media.kind != QLatin1String("tv")) {
+        return false;
+    }
+
+    QSqlQuery slot(m_database.handle());
+    slot.prepare(QStringLiteral(
+        "SELECT season, episode FROM episodes WHERE file_id = :file AND media_id = :media"));
+    slot.bindValue(QStringLiteral(":file"), fileId);
+    slot.bindValue(QStringLiteral(":media"), link.mediaId);
+    if (!slot.exec()) {
+        return false;
+    }
+    bool held = false;
+    while (slot.next()) {
+        if (slot.value(0).toInt() == season && slot.value(1).toInt() == episode) {
+            held = true;
+        }
+    }
+    slot.finish();
+    if (held) {
+        return false;
+    }
+
+    QSqlQuery occupant(m_database.handle());
+    occupant.prepare(QStringLiteral(
+        "SELECT file_id FROM episodes"
+        " WHERE media_id = :media AND season = :season AND episode = :episode"));
+    occupant.bindValue(QStringLiteral(":media"), link.mediaId);
+    occupant.bindValue(QStringLiteral(":season"), season);
+    occupant.bindValue(QStringLiteral(":episode"), episode);
+    if (!occupant.exec()) {
+        return false;
+    }
+    if (occupant.next() && !occupant.value(0).isNull()
+        && occupant.value(0).toLongLong() != fileId) {
+        MM_LOG_I() << "renamed file" << fileHandle << "names S" << season << "E" << episode
+                   << "of" << media.title << "but another file holds it, left where it was";
+        return false;
+    }
+    occupant.finish();
+
+    if (!m_database.transaction()) {
+        return false;
+    }
+
+    QSqlQuery release(m_database.handle());
+    release.prepare(QStringLiteral(
+        "UPDATE episodes SET file_id = NULL WHERE file_id = :file"));
+    release.bindValue(QStringLiteral(":file"), fileId);
+    bool written = release.exec();
+
+    EpisodeRecord record;
+    record.mediaId = link.mediaId;
+    record.season = season;
+    record.episode = episode;
+    written = written && upsertEpisode(record, fileId);
+
+    if (written) {
+        QSqlQuery pinned(m_database.handle());
+        pinned.prepare(QStringLiteral(
+            "UPDATE match_overrides SET season = :season, episode = :episode"
+            " WHERE file_handle = :handle AND kind = 'tv'"));
+        pinned.bindValue(QStringLiteral(":season"), season);
+        pinned.bindValue(QStringLiteral(":episode"), episode);
+        pinned.bindValue(QStringLiteral(":handle"), fileHandle);
+        written = pinned.exec();
+    }
+
+    if (!written || !m_database.commit()) {
+        m_database.rollback();
+        MM_LOG_E() << "could not move" << fileHandle << "to S" << season << "E" << episode;
+        return false;
+    }
+
+    MM_LOG_I() << "renamed file" << fileHandle << "now holds S" << season << "E" << episode
+               << "of" << media.title;
+    dropBareEpisodes(link.mediaId);
+    return true;
+}
+
 bool MediaRepository::detachUnlinkedEpisodes()
 {
     QSqlQuery query(m_database.handle());
@@ -1780,6 +1948,123 @@ qint64 MediaRepository::createCustomCollection(const CustomCollectionRecord &col
     return id;
 }
 
+bool MediaRepository::updateCustomCollection(const CustomCollectionRecord &collection)
+{
+    if (collection.id <= 0 || collection.name.trimmed().isEmpty()
+        || collection.mediaIds.isEmpty()) {
+        MM_LOG_W() << "a collection needs a name and at least one title";
+        return false;
+    }
+
+    const bool grouped = m_database.transaction();
+    const auto fail = [&](const QSqlQuery &query, const char *what) {
+        MM_LOG_E() << "could not" << what << "collection" << collection.id
+                   << query.lastError().text();
+        if (grouped) {
+            m_database.rollback();
+        }
+        return false;
+    };
+
+    QSqlQuery row(m_database.handle());
+    row.prepare(QStringLiteral(
+        "UPDATE custom_collections SET name = :name, description = :description,"
+        " cover_mode = :cover WHERE id = :id"));
+    row.bindValue(QStringLiteral(":name"), collection.name.trimmed());
+    row.bindValue(QStringLiteral(":description"), collection.description);
+    row.bindValue(QStringLiteral(":cover"), collection.coverMode);
+    row.bindValue(QStringLiteral(":id"), collection.id);
+    if (!row.exec()) {
+        return fail(row, "rename");
+    }
+    if (row.numRowsAffected() <= 0) {
+        if (grouped) {
+            m_database.rollback();
+        }
+        MM_LOG_W() << "collection" << collection.id << "no longer exists";
+        return false;
+    }
+
+    QSqlQuery clear(m_database.handle());
+    clear.prepare(QStringLiteral(
+        "DELETE FROM custom_collection_items WHERE collection_id = :collection"));
+    clear.bindValue(QStringLiteral(":collection"), collection.id);
+    if (!clear.exec()) {
+        return fail(clear, "empty");
+    }
+
+    QSqlQuery item(m_database.handle());
+    item.prepare(QStringLiteral(
+        "INSERT OR IGNORE INTO custom_collection_items (collection_id, media_id, position) "
+        "VALUES (:collection, :media, :position)"));
+    int position = 0;
+    for (const qint64 mediaId : collection.mediaIds) {
+        item.bindValue(QStringLiteral(":collection"), collection.id);
+        item.bindValue(QStringLiteral(":media"), mediaId);
+        item.bindValue(QStringLiteral(":position"), position++);
+        if (!item.exec()) {
+            return fail(item, "refill");
+        }
+    }
+
+    if (grouped && !m_database.commit()) {
+        return false;
+    }
+
+    MM_LOG_I() << "collection" << collection.id << collection.name << "saved with"
+               << collection.mediaIds.size() << "titles";
+    return true;
+}
+
+bool MediaRepository::addToCustomCollection(qint64 collectionId, qint64 mediaId)
+{
+    if (collectionId <= 0 || mediaId <= 0) {
+        return false;
+    }
+
+    QSqlQuery query(m_database.handle());
+    query.prepare(QStringLiteral(
+        "INSERT OR IGNORE INTO custom_collection_items (collection_id, media_id, position) "
+        "SELECT :collection, :media, COALESCE(MAX(position) + 1, 0)"
+        " FROM custom_collection_items WHERE collection_id = :collection"));
+    query.bindValue(QStringLiteral(":collection"), collectionId);
+    query.bindValue(QStringLiteral(":media"), mediaId);
+
+    if (!query.exec()) {
+        MM_LOG_E() << "could not add title" << mediaId << "to collection" << collectionId
+                   << query.lastError().text();
+        return false;
+    }
+    if (query.numRowsAffected() <= 0) {
+        return false;
+    }
+
+    MM_LOG_I() << "title" << mediaId << "added to collection" << collectionId;
+    return true;
+}
+
+bool MediaRepository::removeFromCustomCollection(qint64 collectionId, qint64 mediaId)
+{
+    QSqlQuery query(m_database.handle());
+    query.prepare(QStringLiteral(
+        "DELETE FROM custom_collection_items"
+        " WHERE collection_id = :collection AND media_id = :media"));
+    query.bindValue(QStringLiteral(":collection"), collectionId);
+    query.bindValue(QStringLiteral(":media"), mediaId);
+
+    if (!query.exec()) {
+        MM_LOG_E() << "could not take title" << mediaId << "out of collection" << collectionId
+                   << query.lastError().text();
+        return false;
+    }
+    if (query.numRowsAffected() <= 0) {
+        return false;
+    }
+
+    MM_LOG_I() << "title" << mediaId << "taken out of collection" << collectionId;
+    return true;
+}
+
 bool MediaRepository::hideCollection(qint64 collectionId, const QString &name)
 {
     QSqlQuery query(m_database.handle());
@@ -2331,6 +2616,24 @@ qint64 MediaRepository::pin(const PinRecord &request)
     written = written && linkFile(request.fileId, mediaId, 1.0, false);
 
     written = written && detachFileFromOtherEpisodes(request.fileId, mediaId);
+
+    if (written && request.media.kind == QLatin1String("tv")
+        && request.season > 0 && request.episode > 0) {
+        QSqlQuery stale(m_database.handle());
+        stale.prepare(QStringLiteral(
+            "UPDATE episodes SET file_id = NULL"
+            " WHERE file_id = :file AND media_id = :media"
+            "   AND NOT (season = :season AND episode = :episode)"));
+        stale.bindValue(QStringLiteral(":file"), request.fileId);
+        stale.bindValue(QStringLiteral(":media"), mediaId);
+        stale.bindValue(QStringLiteral(":season"), request.season);
+        stale.bindValue(QStringLiteral(":episode"), request.episode);
+        if (!stale.exec()) {
+            MM_LOG_E() << "could not release the old episode of file" << request.fileId
+                       << stale.lastError().text();
+            written = false;
+        }
+    }
 
     if (written && request.media.kind == QLatin1String("tv")
         && request.season > 0 && request.episode > 0) {

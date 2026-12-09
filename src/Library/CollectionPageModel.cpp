@@ -153,6 +153,14 @@ void CollectionPageModel::setPage(const CollectionPage::Page &page)
     info.insert(QStringLiteral("ownedHandles"), header.ownedHandles);
     info.insert(QStringLiteral("allOwnedWatched"), header.allOwnedWatched);
 
+    QVariantList tmdbIds;
+    for (const CollectionPage::Row &row : page.rows) {
+        if (!row.heading && row.tmdbId > 0) {
+            tmdbIds.append(row.tmdbId);
+        }
+    }
+    info.insert(QStringLiteral("tmdbIds"), tmdbIds);
+
     if (info != m_info) {
         m_info = info;
         emit infoChanged();

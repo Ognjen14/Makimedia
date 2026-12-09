@@ -14,14 +14,17 @@ Item {
     property var info: ({})
     property var metadata: ({})
     property var attachedSubtitles: []
+    property var collection: ({})
 
     signal backRequested()
     signal playRequested(string handle)
     signal playFromStartRequested(string handle)
     signal drawerRequested()
     signal fixMatchRequested(string handle)
+    signal collectionRequested(var collectionId)
 
     readonly property bool acceptsFocus: true
+    readonly property bool inCollection: root.collection.id !== undefined
 
     function takeFocus() {
         if (root.gone)
@@ -38,6 +41,9 @@ Item {
     readonly property int actionHeight: Math.round(height * 0.066)
 
     readonly property int cardWidth: Math.round(contentWidth * 0.55)
+    readonly property int actionsRoom: _collectionCard.visible
+        ? contentWidth - _collectionCard.width - S.AppTheme.spacing24
+        : contentWidth
 
     readonly property int overviewHeight: Math.round(S.AppTheme.fs15 * 1.35 * 3)
 
@@ -71,6 +77,16 @@ Item {
 
     function value(key) {
         return info[key] === undefined ? "" : info[key]
+    }
+
+    function lastAction() {
+        if (_fixMatch.visible)
+            return _fixMatch
+        if (_subtitles.visible)
+            return _subtitles
+        if (_watched.visible)
+            return _watched
+        return _remove
     }
 
     Rectangle {
@@ -133,6 +149,7 @@ Item {
 
             Text {
                 Layout.fillWidth: true
+                Layout.maximumWidth: root.actionsRoom
                 text: {
                     const bits = []
                     if ((metadata.year || 0) > 0)
@@ -174,8 +191,8 @@ Item {
             }
 
             Text {
-                Layout.preferredWidth: root.contentWidth
-                Layout.maximumWidth: root.contentWidth
+                Layout.preferredWidth: root.actionsRoom
+                Layout.maximumWidth: root.actionsRoom
                 Layout.preferredHeight: root.overviewHeight
 
                 text: metadata.overview || ""
@@ -236,8 +253,8 @@ Item {
                 spacing: S.AppTheme.spacing12
 
                 transformOrigin: Item.Left
-                scale: implicitWidth > root.contentWidth
-                       ? root.contentWidth / implicitWidth
+                scale: implicitWidth > root.actionsRoom
+                       ? root.actionsRoom / implicitWidth
                        : 1
 
                 Ctrl.AppButton {
@@ -248,6 +265,7 @@ Item {
                     text: qsTr("Remove from library")
                     variant: Ctrl.AppButton.Filled
 
+                    KeyNavigation.right: _collectionCard.visible ? _collectionCard : null
                     Keys.onLeftPressed: root.drawerRequested()
                     onClicked: {
                         Library.removeFromLibrary(root.handle)
@@ -299,7 +317,9 @@ Item {
                     KeyNavigation.left: root.partiallyWatched ? _fromStart : _play
                     KeyNavigation.right: _subtitles.visible
                                          ? _subtitles
-                                         : (_fixMatch.visible ? _fixMatch : null)
+                                         : (_fixMatch.visible
+                                            ? _fixMatch
+                                            : (_collectionCard.visible ? _collectionCard : null))
                     onClicked: {
                         Library.setWatched(root.info.fileId, !root.finished)
                         root.refresh()
@@ -317,7 +337,9 @@ Item {
                              && (!Streaming.connected || Streaming.canFindSubtitles)
 
                     KeyNavigation.left: _watched
-                    KeyNavigation.right: _fixMatch.visible ? _fixMatch : null
+                    KeyNavigation.right: _fixMatch.visible
+                                         ? _fixMatch
+                                         : (_collectionCard.visible ? _collectionCard : null)
                     onClicked: {
                         if (Streaming.connected)
                             _findSubtitles.start()
@@ -336,7 +358,136 @@ Item {
                     enabled: Metadata.available && root.indexed
 
                     KeyNavigation.left: _subtitles.visible ? _subtitles : _watched
+                    KeyNavigation.right: _collectionCard.visible ? _collectionCard : null
                     onClicked: root.openFixMatch()
+                }
+            }
+        }
+
+        Rectangle {
+            id: _collectionCard
+
+            readonly property int pad: Math.round(root.actionHeight * 0.22)
+
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            visible: root.inCollection && !root.gone
+            width: Math.round(root.contentWidth * 0.34)
+            height: Math.max(_collectionThumb.height, _collectionText.implicitHeight)
+                    + 2 * pad
+            radius: S.AppTheme.radiusMedium
+            color: activeFocus ? S.AppTheme.surfaceRaised : "transparent"
+            border.width: activeFocus ? 2 : 0
+            border.color: activeFocus ? S.AppTheme.focus : S.AppTheme.outline
+            activeFocusOnTab: visible
+
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Open collection %1").arg(root.collection.name || "")
+
+            Keys.onLeftPressed: root.lastAction().forceActiveFocus(Qt.TabFocusReason)
+            Keys.onPressed: (event) => {
+                if (S.AppTheme.isActivateKey(event.key)) {
+                    root.collectionRequested(root.collection.id)
+                    event.accepted = true
+                }
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.collectionRequested(root.collection.id)
+            }
+
+            Rectangle {
+                id: _collectionThumb
+
+                anchors.left: parent.left
+                anchors.leftMargin: _collectionCard.pad
+                anchors.verticalCenter: parent.verticalCenter
+                height: Math.round(root.actionHeight * 1.6)
+                width: Math.round(height / S.AppTheme.backdropAspectRatio)
+                radius: S.AppTheme.radiusSmall
+                color: S.AppTheme.surfaceVariant
+
+                Ctrl.ThemedIcon {
+                    anchors.centerIn: parent
+                    width: Math.round(parent.height * 0.4)
+                    height: width
+                    visible: _collectionArt.status !== Image.Ready
+                    source: S.Icons.collections
+                    tintColor: S.AppTheme.textSecondary
+                    showPlaceholder: false
+                }
+
+                Ctrl.RoundedClip {
+                    anchors.fill: parent
+                    radius: _collectionThumb.radius
+
+                    Image {
+                        id: _collectionArt
+
+                        anchors.fill: parent
+                        source: {
+                            void Metadata.artworkRevision
+                            return (root.collection.backdropPath || "").length > 0
+                                    ? Metadata.backdropUrl(root.collection.backdropPath, 780)
+                                    : ""
+                        }
+                        sourceSize.width: 400
+                        fillMode: Image.PreserveAspectCrop
+                        asynchronous: true
+                        visible: status === Image.Ready
+                    }
+                }
+            }
+
+            Column {
+                id: _collectionText
+
+                anchors.left: _collectionThumb.right
+                anchors.leftMargin: _collectionCard.pad + S.AppTheme.spacing4
+                anchors.right: parent.right
+                anchors.rightMargin: _collectionCard.pad + S.AppTheme.spacing4
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: S.AppTheme.spacing4
+
+                Text {
+                    width: parent.width
+                    text: qsTr("COLLECTION")
+                    color: S.AppTheme.textSecondary
+                    font.pixelSize: S.AppTheme.fs11
+                    font.weight: Font.Bold
+                    font.letterSpacing: 1.2
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    width: parent.width
+                    text: root.collection.name || ""
+                    color: S.AppTheme.textPrimary
+                    font.pixelSize: S.AppTheme.fs16
+                    font.weight: Font.Bold
+                    lineHeight: 1.05
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    width: parent.width
+                    visible: text.length > 0
+                    text: {
+                        const bits = []
+                        if (root.collection.place > 0)
+                            bits.push(qsTr("Film %1 of %2").arg(root.collection.place)
+                                      .arg(root.collection.total || 0))
+                        if ((root.collection.owned || 0) > 0)
+                            bits.push(qsTr("%1 in library").arg(root.collection.owned))
+                        return bits.join("  ·  ")
+                    }
+                    color: S.AppTheme.textSecondary
+                    font.pixelSize: S.AppTheme.fs13
+                    elide: Text.ElideRight
                 }
             }
         }
@@ -419,8 +570,10 @@ Item {
     }
 
     function refresh() {
-        if (handle.length > 0)
+        if (handle.length > 0) {
             info = Library.fileInfo(handle)
+            collection = Library.collectionOfMedia(info.mediaId || root.metadata.mediaId || 0)
+        }
     }
 
     function refreshAttachedSubtitle() {

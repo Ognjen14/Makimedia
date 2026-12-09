@@ -18,6 +18,7 @@ Item {
     signal backRequested()
     signal playRequested(string handle)
     signal detailsRequested(string handle)
+    signal showMoved(var mediaId)
 
     readonly property bool acceptsFocus: true
 
@@ -46,11 +47,11 @@ Item {
     readonly property string creators: root.info.creators || ""
 
     readonly property var fileHandles: {
-        void root.show.count
+        void root.show.filesRevision
         return root.show.fileHandles()
     }
     readonly property var fileNames: {
-        void root.show.count
+        void root.show.filesRevision
         return root.show.fileNames()
     }
 
@@ -86,7 +87,16 @@ Item {
             "rating": root.info.rating,
             "posterPath": root.info.posterPath
         }
-        Metadata.pinMatchForShow(root.fileHandles, current)
+        root.pinShow(current)
+    }
+
+    function pinShow(candidate) {
+        const handles = root.fileHandles
+        if (handles.length === 0 || Metadata.pinMatchForShow(handles, candidate) <= 0)
+            return
+        const moved = Library.mediaIdOfFile(handles[0])
+        if (moved > 0 && moved !== root.mediaId)
+            root.showMoved(moved)
     }
     readonly property int season: show.season
     readonly property var seasons: show.seasons
@@ -195,13 +205,9 @@ Item {
                 Ctrl.AppButton {
                     visible: root.nextUp !== null && !root.allGone
                     variant: Ctrl.AppButton.Filled
-                    iconSource: S.Icons.play
-                    text: {
-                        if (root.nextUp === null)
-                            return ""
-                        return S.Format.nextUpLabel(root.nextUp.season, root.nextUp.episode,
-                                                    (root.nextUp.resumeSeconds || 0) > 0)
-                    }
+                    iconSource: root.nextUp !== null && root.nextUp.rewatch === true
+                                ? S.Icons.replay : S.Icons.play
+                    text: root.nextUp === null ? "" : S.Format.showNextUpLabel(root.nextUp)
 
                     onClicked: root.playRequested(root.nextUp.handle)
                 }
@@ -543,8 +549,9 @@ Item {
                                             anchors.fill: parent
                                             source: {
                                                 void _episode.model.artworkStamp
-                                                return Metadata.stillUrl(
-                                                            _episode.model.stillPath || "", 300)
+                                                return (_episode.model.stillPath || "").length > 0
+                                                       ? Metadata.stillUrl(_episode.model.stillPath, 300)
+                                                       : (_episode.model.frame || "")
                                             }
                                             sourceSize.width: Math.ceil(parent.width * Screen.devicePixelRatio)
                                             sourceSize.height: Math.ceil(parent.height * Screen.devicePixelRatio)
@@ -575,6 +582,7 @@ Item {
                                         width: 22
                                         height: 22
                                         visible: (_episode.model.stillPath || "").length === 0
+                                                 && (_episode.model.frame || "").length === 0
                                         source: S.Icons.noVideo
                                         tintColor: S.AppTheme.textDisabled
                                         showPlaceholder: false
@@ -773,7 +781,7 @@ Item {
             Metadata.searchCandidates(text, tv)
         }
 
-        onPicked: (candidate) => Metadata.pinMatchForShow(root.fileHandles, candidate)
+        onPicked: (candidate) => root.pinShow(candidate)
         onGuessConfirmed: root.confirmMatch()
     }
 }

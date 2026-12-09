@@ -122,17 +122,9 @@ QVariant FileListModel::data(const QModelIndex &index, int role) const
             + m_artworkStamps.value(file.matchedPosterPath)
             + m_artworkStamps.value(file.matchedBackdropPath)
             + m_artworkStamps.value(file.episodeStillPath);
-    case ThumbnailRole: {
-        if (!m_thumbnails || file.missing) {
-            return QString();
-        }
-
-        if (!file.matchedPosterPath.isEmpty()) {
-            return QString();
-        }
-
-        return m_thumbnails->cachedUrl(file.handle);
-    }
+    case ThumbnailRole:
+        return m_thumbnails && wantsFrame(file) ? m_thumbnails->cachedUrl(file.handle)
+                                                : QString();
     default:
         return QVariant();
     }
@@ -236,6 +228,22 @@ void FileListModel::setThumbnailService(ThumbnailService *service)
     m_thumbnails = service;
 }
 
+void FileListModel::setEpisodeFrames(bool wanted)
+{
+    m_episodeFrames = wanted;
+}
+
+bool FileListModel::wantsFrame(const LibraryFile &file) const
+{
+    if (file.missing) {
+        return false;
+    }
+    if (file.matchedPosterPath.isEmpty()) {
+        return true;
+    }
+    return m_episodeFrames && file.isEpisode() && file.episodeStillPath.isEmpty();
+}
+
 QString FileListModel::handleAt(int row) const
 {
     if (row < 0 || row >= m_files.size()) {
@@ -249,8 +257,7 @@ bool FileListModel::wantsThumbnailAt(int row) const
     if (row < 0 || row >= m_files.size()) {
         return false;
     }
-    const LibraryFile &file = m_files.at(row);
-    return !file.missing && file.matchedPosterPath.isEmpty();
+    return wantsFrame(m_files.at(row));
 }
 
 void FileListModel::onThumbnailReady(const QString &handle)

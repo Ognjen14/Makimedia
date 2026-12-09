@@ -68,6 +68,7 @@ struct Summary
     QString posterPath;
     QString backdropPath;
     QStringList behindPosters;
+    QStringList mosaicPosters;
     int total = 0;
     int owned = 0;
     int missing = 0;
@@ -90,6 +91,7 @@ struct Summary
             && posterPath == other.posterPath
             && backdropPath == other.backdropPath
             && behindPosters == other.behindPosters
+            && mosaicPosters == other.mosaicPosters
             && total == other.total
             && owned == other.owned
             && missing == other.missing

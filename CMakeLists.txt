@@ -560,11 +560,16 @@ qt_add_resources(appmakimedia "ASSETS"
     assets/icons/more-vertical.svg
     assets/icons/movies.svg
     assets/icons/collections.svg
+    assets/icons/edit.svg
+    assets/icons/cover.svg
+    assets/icons/films-edit.svg
+    assets/icons/reorder.svg
     assets/universes.json
     assets/icons/next-episode.svg
     assets/icons/no-video.svg
     assets/icons/pause.svg
     assets/icons/play.svg
+    assets/icons/replay.svg
     assets/icons/plus.svg
     assets/icons/recently-added.svg
     assets/icons/rescan.svg

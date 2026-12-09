@@ -1522,6 +1522,10 @@ Item {
             onDetailsRequested: (handle) => root.openDetails(handle)
             onShowRequested: (mediaId) => root.openShowOfEpisode(mediaId, "")
             onDrawerRequested: root.focusDrawer()
+            onCollectionRequested: (id) => {
+                root.closeDetails()
+                root.openCollection(id)
+            }
 
             Component.onCompleted: {
                 if (root.remoteNavigation)
@@ -1719,10 +1723,14 @@ Item {
 
         CollectionScreen {
             collectionId: root.collectionId
+            canEdit: !root.compactWindow
 
             onBackRequested: root.closeCollection()
             onPlayRequested: (handle) => root.playTitle(handle, false)
             onDetailsRequested: (handle) => root.openDetails(handle)
+            onEditRequested: (collectionId, step) => _newCollection.edit(collectionId, step)
+            onAddMovieRequested: (collectionId, name, tmdbIds) =>
+                _newCollection.addTo(collectionId, name, tmdbIds)
         }
     }
 
@@ -1794,6 +1802,7 @@ Item {
             mediaId: root.showMediaId
 
             onBackRequested: root.backFromShow()
+            onShowMoved: (mediaId) => root.showMediaId = mediaId
             onPlayRequested: (handle) => root.playRequested(handle)
             onDetailsRequested: (handle) => root.openDetails(handle)
 

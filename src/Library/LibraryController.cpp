@@ -113,6 +113,8 @@ LibraryController::LibraryController(Database &database,
     const QList<FileListModel *> models = {
         m_fileModel, m_continueModel, m_searchModel, m_searchEpisodeModel
     };
+    m_continueModel->setEpisodeFrames(true);
+    m_searchEpisodeModel->setEpisodeFrames(true);
     for (FileListModel *model : models) {
         model->setThumbnailService(m_thumbnails);
         connect(m_thumbnails, &ThumbnailService::thumbnailReady, model,
@@ -124,6 +126,29 @@ LibraryController::LibraryController(Database &database,
                             [model](int row) { return model->handleAt(row); },
                             [model](int row) { return model->wantsThumbnailAt(row); });
     }
+
+    m_showEpisodes->setFrameLookup([this](const QString &handle) {
+        return m_remote ? QString() : m_thumbnails->cachedUrl(handle);
+    });
+    connect(m_thumbnails, &ThumbnailService::thumbnailReady, m_showEpisodes,
+            [this](const QString &handle, const QString &url) {
+        Q_UNUSED(url)
+        m_showEpisodes->onThumbnailReady(handle);
+    });
+    trackThumbnailWants(m_showEpisodes,
+                        [this](int row) { return m_showEpisodes->handleAt(row); },
+                        [this](int row) {
+        return !m_remote && m_showEpisodes->wantsFrameAt(row);
+    });
+
+    connect(m_thumbnails, &ThumbnailService::thumbnailReady, this,
+            [this](const QString &handle, const QString &url) {
+        Q_UNUSED(url)
+        if (m_pickedFrames.contains(handle)) {
+            ++m_frameRevision;
+            emit frameRevisionChanged();
+        }
+    });
 
     m_browseModel->setThumbnailService(m_thumbnails);
     connect(m_thumbnails, &ThumbnailService::thumbnailReady, m_browseModel,
@@ -180,6 +205,7 @@ LibraryController::LibraryController(Database &database,
     reloadFolders();
     reloadCurrentView();
     reloadMedia();
+    slotStrayEpisodes();
     if (!m_settings.value(QStringLiteral("thumbnails/posterSweepDone")).toBool()) {
         discardThumbnailsWithPosters();
         m_settings.setValue(QStringLiteral("thumbnails/posterSweepDone"), true);
@@ -1216,6 +1242,9 @@ void LibraryController::reloadAfterSwitch()
     m_unmatchedHandles.clear();
     m_unmatchedShowsStale = false;
 
+    m_continueModel->setEpisodeFrames(!m_remote);
+    m_searchEpisodeModel->setEpisodeFrames(!m_remote);
+
     m_collectionPageModel->setCollectionId(0);
     m_showEpisodes->setMediaId(0);
     clearSearch();
@@ -1680,7 +1709,13 @@ void LibraryController::settleMovedFiles()
     MM_LOG_I() << "settled" << settled.size()
                << "files that moved rather than vanished";
 
+    const QList<qint64> reslotted =
+        slotEpisodesByName(m_fileRepository.byHandles(touched));
+
     mergeScannedFiles(m_fileRepository.byHandles(touched));
+    if (!reslotted.isEmpty() && m_showEpisodes->concerns({}, reslotted)) {
+        m_showEpisodes->reload();
+    }
     m_continueModel->setFiles(m_fileRepository.continueWatching(kHomeRowLength));
     refreshRecentTitles();
     refreshGenreRows();
@@ -1689,9 +1724,59 @@ void LibraryController::settleMovedFiles()
     m_unmatchedShowsStale = true;
 }
 
+QList<qint64> LibraryController::slotEpisodesByName(const QList<LibraryFile> &files)
+{
+    QList<qint64> reslotted;
+    for (const LibraryFile &file : files) {
+        if (!file.isMatched()) {
+            continue;
+        }
+        const ParsedFileName parsed = file.parentHandle.isEmpty()
+            ? FileNameParser::parse(file.displayName)
+            : FileNameParser::parsePath(file.parentHandle + QLatin1Char('/')
+                                        + file.displayName);
+        if (!parsed.looksLikeEpisode()
+            || (parsed.season == file.season && parsed.episode == file.episode)) {
+            continue;
+        }
+        if (m_mediaRepository.reslotEpisodeFile(file.id, file.handle,
+                                                parsed.season, parsed.episode)) {
+            reslotted.append(file.id);
+        }
+    }
+    return reslotted;
+}
+
+void LibraryController::slotStrayEpisodes()
+{
+    if (m_remote) {
+        return;
+    }
+    if (m_mediaRepository.dropBareEpisodes() > 0) {
+        m_showEpisodes->reload();
+    }
+    const QStringList strays = m_mediaRepository.unslottedEpisodeHandles();
+    if (strays.isEmpty()) {
+        return;
+    }
+
+    const QList<qint64> slotted = slotEpisodesByName(m_fileRepository.byHandles(strays));
+    if (slotted.isEmpty()) {
+        return;
+    }
+    MM_LOG_I() << strays.size() << "show files held no episode," << slotted.size()
+               << "found theirs by name";
+
+    mergeScannedFiles(m_fileRepository.byHandles(strays));
+    if (m_showEpisodes->concerns({}, slotted)) {
+        m_showEpisodes->reload();
+    }
+}
+
 void LibraryController::finishScanQueue()
 {
     settleMovedFiles();
+    slotStrayEpisodes();
 
     recountFiles();
     endQuietScan(true);
@@ -1979,7 +2064,8 @@ void LibraryController::applyLibraryChange(const LibraryChange &change)
         if (file.isMatched()) {
             nowMatched.append(file.handle);
         }
-        if (m_thumbnails && !file.matchedPosterPath.isEmpty()) {
+        if (m_thumbnails && !file.matchedPosterPath.isEmpty()
+            && !(file.isEpisode() && file.episodeStillPath.isEmpty())) {
             m_thumbnails->discard(file.handle);
         }
     }
@@ -3336,6 +3422,74 @@ qint64 LibraryController::createCollection(const QString &name,
     return CollectionShelf::customId(id);
 }
 
+bool LibraryController::updateCollection(qint64 collectionId,
+                                         const QString &name,
+                                         const QString &description,
+                                         const QString &coverMode,
+                                         const QVariantList &mediaIds)
+{
+    if (!CollectionShelf::isCustom(collectionId)) {
+        return false;
+    }
+    if (refusesWhileHeld("changing a collection")) {
+        return false;
+    }
+    CustomCollectionRecord collection;
+    collection.id = CollectionShelf::customCollectionIdOf(collectionId);
+    collection.name = name;
+    collection.description = description;
+    collection.coverMode = coverMode;
+    for (const QVariant &mediaId : mediaIds) {
+        const qint64 id = mediaId.toLongLong();
+        if (id > 0 && !collection.mediaIds.contains(id)) {
+            collection.mediaIds.append(id);
+        }
+    }
+
+    if (!m_mediaRepository.updateCustomCollection(collection)) {
+        emit errorRaised(tr("The collection could not be saved."));
+        return false;
+    }
+
+    refreshCollections();
+    return true;
+}
+
+QVariantMap LibraryController::customCollectionDraft(qint64 collectionId) const
+{
+    QVariantMap draft;
+    if (!CollectionShelf::isCustom(collectionId)) {
+        return draft;
+    }
+    const qint64 customId = CollectionShelf::customCollectionIdOf(collectionId);
+    for (const CustomCollectionRecord &made : m_mediaRepository.customCollections()) {
+        if (made.id != customId) {
+            continue;
+        }
+        QVariantList picks;
+        for (const qint64 id : made.mediaIds) {
+            const MediaRecord media = m_mediaRepository.mediaById(id);
+            if (!media.isValid()) {
+                continue;
+            }
+            QVariantMap pick;
+            pick.insert(QStringLiteral("mediaId"), media.id);
+            pick.insert(QStringLiteral("title"), media.title);
+            pick.insert(QStringLiteral("kind"), media.kind);
+            pick.insert(QStringLiteral("posterPath"), media.posterPath);
+            pick.insert(QStringLiteral("year"), media.year);
+            pick.insert(QStringLiteral("runtimeMinutes"), media.runtimeMinutes);
+            picks.append(pick);
+        }
+        draft.insert(QStringLiteral("name"), made.name);
+        draft.insert(QStringLiteral("description"), made.description);
+        draft.insert(QStringLiteral("coverMode"), made.coverMode);
+        draft.insert(QStringLiteral("picks"), picks);
+        break;
+    }
+    return draft;
+}
+
 QVariantMap LibraryController::collectionOfMedia(qint64 mediaId) const
 {
     QVariantMap result;
@@ -3456,6 +3610,25 @@ void LibraryController::hideCollectionFilm(qint64 collectionId,
     if (refusesWhileHeld("taking a film out of a collection")) {
         return;
     }
+    if (CollectionShelf::isCustom(collectionId)) {
+        const qint64 customId = CollectionShelf::customCollectionIdOf(collectionId);
+        qint64 mediaId = 0;
+        for (const CustomCollectionRecord &made : m_mediaRepository.customCollections()) {
+            if (made.id != customId) {
+                continue;
+            }
+            for (const qint64 id : made.mediaIds) {
+                if (m_mediaRepository.mediaById(id).tmdbId == tmdbId) {
+                    mediaId = id;
+                    break;
+                }
+            }
+        }
+        if (mediaId > 0 && m_mediaRepository.removeFromCustomCollection(customId, mediaId)) {
+            refreshCollections();
+        }
+        return;
+    }
     const QString scope = scopeOfCollection(collectionId);
     if (scope.isEmpty() || tmdbId <= 0) {
         return;
@@ -3482,6 +3655,21 @@ void LibraryController::addFilmToCollection(qint64 collectionId,
     if (refusesWhileHeld("putting a film into a collection")) {
         return;
     }
+    if (CollectionShelf::isCustom(collectionId)) {
+        MediaRecord media = m_mediaRepository.mediaByTmdbId(tmdbId, QStringLiteral("movie"));
+        if (!media.isValid()) {
+            media = m_mediaRepository.mediaByTmdbId(tmdbId, QStringLiteral("tv"));
+        }
+        if (!media.isValid()) {
+            MM_LOG_W() << title << "is not in the library, so it cannot join a collection";
+            return;
+        }
+        if (m_mediaRepository.addToCustomCollection(
+                CollectionShelf::customCollectionIdOf(collectionId), media.id)) {
+            refreshCollections();
+        }
+        return;
+    }
     const QString scope = scopeOfCollection(collectionId);
     if (scope.isEmpty() || tmdbId <= 0) {
         return;
@@ -3494,6 +3682,47 @@ void LibraryController::addFilmToCollection(qint64 collectionId,
         return;
     }
 
+    refreshCollections();
+    emit hiddenCollectionsChanged();
+}
+
+void LibraryController::addFilmsToCollection(qint64 collectionId, const QVariantList &films)
+{
+    if (CollectionShelf::isCustom(collectionId)) {
+        for (const QVariant &film : films) {
+            const QVariantMap entry = film.toMap();
+            addFilmToCollection(collectionId, entry.value(QStringLiteral("tmdbId")).toLongLong(),
+                                entry.value(QStringLiteral("title")).toString());
+        }
+        return;
+    }
+    if (refusesWhileHeld("putting films into a collection")) {
+        return;
+    }
+    const QString scope = scopeOfCollection(collectionId);
+    if (scope.isEmpty()) {
+        return;
+    }
+
+    const QString collectionName = nameOfCollection(collectionId);
+    bool changed = false;
+    for (const QVariant &film : films) {
+        const QVariantMap entry = film.toMap();
+        const qint64 tmdbId = entry.value(QStringLiteral("tmdbId")).toLongLong();
+        if (tmdbId <= 0) {
+            continue;
+        }
+        m_mediaRepository.restoreCollectionFilm(scope, tmdbId);
+        if (m_mediaRepository.addCollectionFilm(scope, tmdbId,
+                                                entry.value(QStringLiteral("title")).toString(),
+                                                collectionName)) {
+            changed = true;
+        }
+    }
+
+    if (!changed) {
+        return;
+    }
     refreshCollections();
     emit hiddenCollectionsChanged();
 }
@@ -4343,6 +4572,43 @@ void LibraryController::clearThumbnailCache()
     }
     m_thumbnails->clearCache();
     reloadCurrentView();
+}
+
+QString LibraryController::episodeFrame(const QString &handle) const
+{
+    if (!m_thumbnails || m_remote || handle.isEmpty()) {
+        return QString();
+    }
+    return m_thumbnails->cachedUrl(handle);
+}
+
+qint64 LibraryController::mediaIdOfFile(const QString &handle) const
+{
+    const LibraryFile file = m_fileRepository.byHandle(handle);
+    if (!file.isValid()) {
+        return 0;
+    }
+    const FileMediaLink link = m_mediaRepository.linkForFile(file.id);
+    return link.isValid() ? link.mediaId : 0;
+}
+
+void LibraryController::wantEpisodeFrame(const QString &handle)
+{
+    if (!m_thumbnails || m_remote || handle.isEmpty() || m_pickedFrames.contains(handle)) {
+        return;
+    }
+
+    m_pickedFrames.append(handle);
+    wantThumbnail(nullptr, handle, true);
+
+    while (m_pickedFrames.size() > 6) {
+        wantThumbnail(nullptr, m_pickedFrames.takeFirst(), false);
+    }
+}
+
+int LibraryController::frameRevision() const
+{
+    return m_frameRevision;
 }
 
 void LibraryController::setThumbnailsEnabled(bool enabled)

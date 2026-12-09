@@ -14,6 +14,15 @@ Item {
     property var info: ({})
     property var metadata: ({})
     property var nextEpisode: ({})
+    onNextEpisodeChanged: {
+        if ((nextEpisode.stillPath || "").length === 0 && (nextEpisode.handle || "").length > 0)
+            Library.wantEpisodeFrame(nextEpisode.handle)
+    }
+    readonly property string nextEpisodeFrame: {
+        void Library.frameRevision
+        return (nextEpisode.stillPath || "").length === 0
+               ? Library.episodeFrame(nextEpisode.handle || "") : ""
+    }
     property var attachedSubtitles: []
 
     signal backRequested()
@@ -419,12 +428,14 @@ Item {
                                     anchors.fill: parent
                                     source: {
                                         void Metadata.artworkRevision
-                                        return Metadata.backdropUrl(
-                                            root.nextEpisode.stillPath || "", 780)
+                                        return (root.nextEpisode.stillPath || "").length > 0
+                                               ? Metadata.backdropUrl(root.nextEpisode.stillPath, 780)
+                                               : root.nextEpisodeFrame
                                     }
                                     fillMode: Image.PreserveAspectCrop
                                     asynchronous: true
                                     visible: (root.nextEpisode.stillPath || "").length > 0
+                                             || root.nextEpisodeFrame.length > 0
                                 }
                             }
 

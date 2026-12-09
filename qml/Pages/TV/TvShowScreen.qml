@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import Qt5Compat.GraphicalEffects
 import QtQuick.Layouts
 import QtQuick.Window
 import "../../Singletons" as S
@@ -29,7 +30,7 @@ Item {
         else if (_continue.visible)
             _continue.forceActiveFocus(Qt.TabFocusReason)
         else if (_rail.count > 0)
-            _rail.forceActiveFocus(Qt.TabFocusReason)
+            root.enterRail()
         else if (_seasons.count > 1)
             _seasons.forceActiveFocus(Qt.TabFocusReason)
     }
@@ -59,10 +60,10 @@ Item {
 
     readonly property int railHeight:
         stillHeightFocused
-        + 3 * S.AppTheme.spacing8
-        + Math.round(S.AppTheme.fs15 * 1.4)
-        + Math.round(S.AppTheme.fs13 * 1.4)
-        + actionHeight
+        + 2 * S.AppTheme.spacing8
+        + 2 * Math.round(S.AppTheme.fs15 * 1.4)
+        + Math.max(2 * Math.round(S.AppTheme.fs13 * 1.4),
+                   2 * actionHeight + S.AppTheme.spacing8)
 
     readonly property var seasons: show.seasons
 
@@ -290,14 +291,10 @@ Item {
 
                     height: root.actionHeight
                     visible: root.nextUp !== null && !root.allGone
-                    text: {
-                        if (root.nextUp === null)
-                            return ""
-                        return S.Format.nextUpLabel(root.nextUp.season, root.nextUp.episode,
-                                                    (root.nextUp.resumeSeconds || 0) > 0)
-                    }
+                    text: root.nextUp === null ? "" : S.Format.showNextUpLabel(root.nextUp)
                     variant: Ctrl.AppButton.Filled
-                    iconSource: S.Icons.play
+                    iconSource: root.nextUp !== null && root.nextUp.rewatch === true
+                                ? S.Icons.replay : S.Icons.play
 
                     KeyNavigation.right: _markSeason
                     Keys.onLeftPressed: root.drawerRequested()
@@ -347,7 +344,39 @@ Item {
         if (_seasons.visible)
             _seasons.forceActiveFocus(Qt.TabFocusReason)
         else if (_rail.count > 0)
+            root.enterRail()
+    }
+
+    function enterRail() {
+        if (_rail.currentItem)
+            _rail.currentItem.takeCursor(true)
+        else
             _rail.forceActiveFocus(Qt.TabFocusReason)
+    }
+
+    function focusEpisode() {
+        if (_rail.activeFocus && _rail.currentItem)
+            _rail.currentItem.takeCursor(false)
+    }
+
+    function stepEpisode(delta) {
+        const next = _rail.currentIndex + delta
+        if (next < 0) {
+            root.drawerRequested()
+            return
+        }
+        if (next >= _rail.count)
+            return
+        _rail.currentIndex = next
+        if (_rail.currentItem)
+            _rail.currentItem.takeCursor(true)
+    }
+
+    function leaveRail() {
+        if (_seasons.visible)
+            _seasons.forceActiveFocus(Qt.TabFocusReason)
+        else
+            root.focusHero()
     }
 
     function applyPendingSeason() {
@@ -415,7 +444,7 @@ Item {
                 if (event.key === Qt.Key_Down) {
                     root.applyPendingSeason()
                     if (_rail.count > 0)
-                        _rail.forceActiveFocus(Qt.TabFocusReason)
+                        root.enterRail()
                     event.accepted = true
                 } else if (event.key === Qt.Key_Up) {
                     root.applyPendingSeason()
@@ -466,32 +495,31 @@ Item {
             orientation: ListView.Horizontal
             spacing: S.AppTheme.spacing12
             model: root.show
-            keyNavigationEnabled: true
-            keyNavigationWraps: false
+            keyNavigationEnabled: false
             clip: true
             preferredHighlightBegin: 0
             preferredHighlightEnd: width
             highlightRangeMode: ListView.ApplyRange
             highlightMoveDuration: 140
 
-            Keys.onPressed: (event) => {
-                const item = root.show.get(_rail.currentIndex)
+            onActiveFocusChanged: {
+                if (activeFocus)
+                    Qt.callLater(root.focusEpisode)
+            }
+            onCurrentItemChanged: {
+                if (activeFocus)
+                    Qt.callLater(root.focusEpisode)
+            }
 
+            Keys.onPressed: (event) => {
                 if (event.key === Qt.Key_Up) {
-                    if (_seasons.visible)
-                        _seasons.forceActiveFocus(Qt.TabFocusReason)
-                    else
-                        root.focusHero()
+                    root.leaveRail()
                     event.accepted = true
-                } else if (event.key === Qt.Key_Down) {
-                    if (_rail.currentItem && item && item.hasFile === true
-                            && !root.allGone) {
-                        _rail.currentItem.focusPlay()
-                        event.accepted = true
-                    }
-                } else if (event.key === Qt.Key_Left
-                           && _rail.currentIndex === 0) {
-                    root.drawerRequested()
+                } else if (event.key === Qt.Key_Left) {
+                    root.stepEpisode(-1)
+                    event.accepted = true
+                } else if (event.key === Qt.Key_Right) {
+                    root.stepEpisode(1)
                     event.accepted = true
                 }
             }
@@ -504,17 +532,30 @@ Item {
 
                 readonly property bool current: ListView.isCurrentItem
                 readonly property bool cursorHere: current && _rail.activeFocus
+                readonly property bool actionable:
+                    _episode.model.hasFile === true && !root.allGone
 
-                function focusPlay() {
-                    _episodePlay.forceActiveFocus(Qt.TabFocusReason)
+                function takeCursor(fresh) {
+                    if (!fresh && (_episode.activeFocus
+                                   || _episodePlay.activeFocus
+                                   || _episodeDetails.activeFocus))
+                        return
+                    if (_episode.actionable)
+                        _episodePlay.forceActiveFocus(Qt.TabFocusReason)
+                    else
+                        _episode.forceActiveFocus(Qt.TabFocusReason)
                 }
 
                 width: _episode.current ? root.episodeWidthFocused
                                         : root.episodeWidth
                 height: _rail.height
-                opacity: _episode.model.hasFile === true ? 1 : 0.45
+                opacity: (_episode.model.hasFile === true ? 1 : 0.45)
+                         * (_rail.activeFocus && !_episode.current ? 0.45 : 1)
 
                 Behavior on width {
+                    NumberAnimation { duration: 130; easing.type: Easing.OutCubic }
+                }
+                Behavior on opacity {
                     NumberAnimation { duration: 130; easing.type: Easing.OutCubic }
                 }
 
@@ -534,6 +575,27 @@ Item {
                             }
                         }
 
+                        Loader {
+                            anchors.fill: parent
+                            active: _episode.cursorHere
+
+                            sourceComponent: Rectangle {
+                                radius: S.AppTheme.radiusMedium
+                                color: S.AppTheme.primary
+
+                                layer.enabled: true
+                                layer.effect: DropShadow {
+                                    transparentBorder: true
+                                    horizontalOffset: 0
+                                    verticalOffset: S.AppTheme.spacing8
+                                    radius: 20
+                                    samples: 25
+                                    color: Qt.rgba(S.AppTheme.primary.r, S.AppTheme.primary.g,
+                                                   S.AppTheme.primary.b, 0.6)
+                                }
+                            }
+                        }
+
                         Rectangle {
                             id: _stillSurface
 
@@ -550,8 +612,9 @@ Item {
                                 anchors.fill: parent
                                 source: {
                                     void _episode.model.artworkStamp
-                                    return Metadata.backdropUrl(
-                                        _episode.model.stillPath || "", 780)
+                                    return (_episode.model.stillPath || "").length > 0
+                                           ? Metadata.backdropUrl(_episode.model.stillPath, 780)
+                                           : (_episode.model.frame || "")
                                 }
                                 sourceSize.width: Math.ceil(root.episodeWidthFocused
                                                             * Screen.devicePixelRatio)
@@ -560,6 +623,7 @@ Item {
                                 fillMode: Image.PreserveAspectCrop
                                 asynchronous: true
                                 visible: (_episode.model.stillPath || "").length > 0
+                                         || (_episode.model.frame || "").length > 0
                             }
 
                             Rectangle {
@@ -589,7 +653,7 @@ Item {
                         }
 
                         Ctrl.FocusRing {
-                            active: _episode.cursorHere
+                            active: _episode.activeFocus
                             ringRadius: _stillSurface.radius
                         }
                     }
@@ -603,68 +667,92 @@ Item {
                                    : qsTr("Episode %1").arg(_episode.model.episode))
                         color: S.AppTheme.textPrimary
                         font.pixelSize: S.AppTheme.fs15
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: _episode.current ? 2 : 1
                         elide: Text.ElideRight
                     }
 
-                    Text {
+                    Item {
                         width: parent.width
-                        text: {
-                            const bits = []
-                            if ((_episode.model.runtimeMinutes || 0) > 0)
-                                bits.push(S.Format.runtime(_episode.model.runtimeMinutes))
-                            if ((_episode.model.progress || 0) > 0.01
-                                    && _episode.model.watched !== true) {
-                                const left = Math.max(0,
-                                    (_episode.model.durationSeconds || 0)
-                                    - (_episode.model.positionSeconds || 0))
-                                bits.push(qsTr("%1m left").arg(Math.round(left / 60)))
+                        height: Math.max(_episodeMeta.anchors.topMargin + _episodeMeta.implicitHeight,
+                                         _episodeActions.visible ? _episodeActions.height : 0)
+
+                        Text {
+                            id: _episodeMeta
+
+                            anchors.left: parent.left
+                            anchors.right: _episodeActions.visible ? _episodeActions.left
+                                                                   : parent.right
+                            anchors.rightMargin: _episodeActions.visible ? S.AppTheme.spacing12 : 0
+                            anchors.top: parent.top
+                            anchors.topMargin: _episodeActions.visible
+                                               ? Math.max(0, Math.round((root.actionHeight
+                                                   - Math.round(S.AppTheme.fs13 * 1.4)) / 2))
+                                               : 0
+                            text: {
+                                const bits = []
+                                if ((_episode.model.runtimeMinutes || 0) > 0)
+                                    bits.push(S.Format.runtime(_episode.model.runtimeMinutes))
+                                if ((_episode.model.progress || 0) > 0.01
+                                        && _episode.model.watched !== true) {
+                                    const left = Math.max(0,
+                                        (_episode.model.durationSeconds || 0)
+                                        - (_episode.model.positionSeconds || 0))
+                                    bits.push(qsTr("%1m left").arg(Math.round(left / 60)))
+                                }
+                                if (_episode.model.hasFile !== true)
+                                    bits.push(qsTr("Not in your library"))
+                                return bits.join("  ·  ")
                             }
-                            if (_episode.model.hasFile !== true)
-                                bits.push(qsTr("Not in your library"))
-                            return bits.join("  ·  ")
-                        }
-                        color: S.AppTheme.textSecondary
-                        font.pixelSize: S.AppTheme.fs13
-                        elide: Text.ElideRight
-                    }
-
-                    Row {
-                        width: parent.width
-                        height: root.actionHeight
-                        spacing: S.AppTheme.spacing8
-                        visible: _episode.current
-                                 && _episode.model.hasFile === true
-                                 && !root.allGone
-
-                        Ctrl.AppButton {
-                            id: _episodePlay
-
-                            width: root.episodeActionWidth
-                            height: root.actionHeight
-                            size: Ctrl.AppButton.Medium
-                            leftPadding: S.AppTheme.spacing10
-                            text: (_episode.model.resumeSeconds || 0) > 0
-                                  ? qsTr("Resume") : qsTr("Play")
-                            variant: Ctrl.AppButton.Filled
-
-                            KeyNavigation.right: _episodeDetails
-                            Keys.onUpPressed: _rail.forceActiveFocus(Qt.TabFocusReason)
-                            onClicked: root.playRequested(_episode.model.handle)
+                            color: S.AppTheme.textSecondary
+                            font.pixelSize: S.AppTheme.fs13
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: _episode.current ? 2 : 1
+                            elide: Text.ElideRight
                         }
 
-                        Ctrl.AppButton {
-                            id: _episodeDetails
+                        Column {
+                            id: _episodeActions
 
+                            anchors.right: parent.right
+                            anchors.top: parent.top
                             width: root.episodeActionWidth
-                            height: root.actionHeight
-                            size: Ctrl.AppButton.Medium
-                            leftPadding: S.AppTheme.spacing10
-                            text: qsTr("Details")
-                            variant: Ctrl.AppButton.Outlined
+                            spacing: S.AppTheme.spacing8
+                            visible: _episode.current && _episode.actionable
 
-                            KeyNavigation.left: _episodePlay
-                            Keys.onUpPressed: _rail.forceActiveFocus(Qt.TabFocusReason)
-                            onClicked: root.detailsRequested(_episode.model.handle)
+                            Ctrl.AppButton {
+                                id: _episodePlay
+
+                                width: parent.width
+                                height: root.actionHeight
+                                size: Ctrl.AppButton.Medium
+                                leftPadding: S.AppTheme.spacing10
+                                text: (_episode.model.resumeSeconds || 0) > 0
+                                      ? qsTr("Resume") : qsTr("Play")
+                                variant: Ctrl.AppButton.Filled
+
+                                Keys.onLeftPressed: root.stepEpisode(-1)
+                                Keys.onRightPressed: root.stepEpisode(1)
+                                Keys.onUpPressed: root.leaveRail()
+                                Keys.onDownPressed: _episodeDetails.forceActiveFocus(Qt.TabFocusReason)
+                                onClicked: root.playRequested(_episode.model.handle)
+                            }
+
+                            Ctrl.AppButton {
+                                id: _episodeDetails
+
+                                width: parent.width
+                                height: root.actionHeight
+                                size: Ctrl.AppButton.Medium
+                                leftPadding: S.AppTheme.spacing10
+                                text: qsTr("Details")
+                                variant: Ctrl.AppButton.Outlined
+
+                                Keys.onLeftPressed: root.stepEpisode(-1)
+                                Keys.onRightPressed: root.stepEpisode(1)
+                                Keys.onUpPressed: _episodePlay.forceActiveFocus(Qt.TabFocusReason)
+                                onClicked: root.detailsRequested(_episode.model.handle)
+                            }
                         }
                     }
                 }

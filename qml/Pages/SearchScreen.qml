@@ -729,6 +729,7 @@ Item {
                     required property string name
                     required property string posterPath
                     required property var behindPosters
+                    required property var mosaicPosters
                     required property string summary
                     required property int watchedCount
                     required property int totalCount
@@ -764,6 +765,13 @@ Item {
                             const urls = []
                             for (let i = 0; i < _collection.behindPosters.length; ++i)
                                 urls.push(Metadata.posterUrl(_collection.behindPosters[i], 342))
+                            return urls
+                        }
+                        mosaicSources: {
+                            void _collection.artworkStamp
+                            const urls = []
+                            for (let i = 0; i < _collection.mosaicPosters.length; ++i)
+                                urls.push(Metadata.posterUrl(_collection.mosaicPosters[i], 185))
                             return urls
                         }
                         title: _collection.name
